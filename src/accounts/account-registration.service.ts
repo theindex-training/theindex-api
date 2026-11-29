@@ -21,6 +21,11 @@ import { activeGymSubscriptionId } from '../gym-subscriptions/gym-subscription.u
 import { AccountEntity } from './account.entity';
 import { AccountsService } from './accounts.service';
 import { RegisterDto } from './dto/register.dto';
+import { NotificationType } from '../notifications/notification-type.enum';
+import {
+  accountWaitingParams,
+  NotificationsService,
+} from '../notifications/notifications.service';
 
 const EMAIL_TAKEN = 'Email is already used by another account';
 
@@ -34,6 +39,7 @@ export class AccountRegistrationService {
     @InjectRepository(AccountEntity)
     private readonly repo: Repository<AccountEntity>,
     private readonly accounts: AccountsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** The active gyms and gym subscriptions the form offers, by name. */
@@ -97,7 +103,18 @@ export class AccountRegistrationService {
     });
 
     try {
-      return this.accounts.sanitize(await this.repo.save(account));
+      const saved = await this.repo.manager.transaction(async (m) => {
+        const created = await m.save(account);
+        // It waits for an admin to connect it to a profile.
+        await this.notifications.notifyAdmins(
+          m,
+          NotificationType.ACCOUNT_WAITING,
+          created.id,
+          accountWaitingParams(created),
+        );
+        return created;
+      });
+      return this.accounts.sanitize(saved);
     } catch (error) {
       // Two registrations with the same email at once: the unique index decides.
       if (violatedUniqueIndex(error)) throw new ConflictException(EMAIL_TAKEN);

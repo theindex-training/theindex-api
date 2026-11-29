@@ -17,6 +17,9 @@ import { SubscriptionEntity } from '../subscriptions/subscription.entity';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity';
 import { TrainingTimeEntity } from '../training-times/training-time.entity';
+import { attendanceOutcome } from '../notifications/notification-content';
+import { NotificationType } from '../notifications/notification-type.enum';
+import { NotificationsService } from '../notifications/notifications.service';
 import { buildAttendancePreview } from './attendance-preview';
 import { getLocalDateInterval } from './attendance-range.util';
 import { getLocalDateTimeInterval } from './attendance-datetime-range.util';
@@ -46,6 +49,7 @@ export class AttendanceService {
     private readonly trainingTimeRepo: Repository<TrainingTimeEntity>,
     private readonly resolver: SubscriptionResolverService,
     private readonly photos: ProfilePhotosService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async create(dto: CreateAttendanceDto) {
@@ -811,6 +815,12 @@ export class AttendanceService {
       }
 
       await attendanceRepo.remove(attendance);
+      // Deleted by mistake: its notification goes quietly too.
+      await this.notifications.remove(
+        manager,
+        [NotificationType.ATTENDANCE_REGISTERED],
+        id,
+      );
 
       // The credit given back pays the trainee's oldest unpaid training.
       if (creditRestored) {
@@ -821,6 +831,74 @@ export class AttendanceService {
   }
 
   private async createOneInTransaction(
+    manager: EntityManager,
+    traineeId: string,
+    trainerId: string,
+    trainedAt: Date,
+    locationId: string,
+  ) {
+    const created = await this.saveOneInTransaction(
+      manager,
+      traineeId,
+      trainerId,
+      trainedAt,
+      locationId,
+    );
+    await this.notifyRegistered(manager, created.attendance);
+    return created;
+  }
+
+  /**
+   * Tells the trainee their attendance was saved (`ATTENDANCE_REGISTERED`): the training, and what
+   * is left afterwards (`attendanceOutcome`, read after the save, in the same transaction).
+   */
+  private async notifyRegistered(
+    manager: EntityManager,
+    attendance: AttendanceEntity,
+  ): Promise<void> {
+    const [trainer, location, subscriptions] = await Promise.all([
+      manager
+        .getRepository(TrainerProfileEntity)
+        .findOneOrFail({ where: { id: attendance.trainerId } }),
+      manager
+        .getRepository(GymLocationEntity)
+        .findOneOrFail({ where: { id: attendance.locationId } }),
+      manager.getRepository(SubscriptionEntity).find({
+        where: { traineeId: attendance.traineeId },
+        relations: { plan: true },
+      }),
+    ]);
+    const outcome = attendanceOutcome(
+      attendance.paymentStatus === AttendancePaymentStatus.PAID
+        ? attendance.subscriptionId
+        : null,
+      subscriptions.map((s) => ({
+        id: s.id,
+        traineeId: s.traineeId,
+        type: s.type,
+        status: s.status,
+        planTitle: s.plan.title,
+        startsAt: s.startsAt,
+        endsAt: s.endsAt,
+        remainingCredits: s.remainingCredits,
+      })),
+      new Date(),
+    );
+    await this.notifications.notifyTrainee(
+      manager,
+      attendance.traineeId,
+      NotificationType.ATTENDANCE_REGISTERED,
+      attendance.id,
+      {
+        trainedAt: attendance.trainedAt.toISOString(),
+        gymName: location.name,
+        trainerName: trainer.name,
+        ...outcome,
+      },
+    );
+  }
+
+  private async saveOneInTransaction(
     manager: EntityManager,
     traineeId: string,
     trainerId: string,

@@ -111,6 +111,10 @@ const MATRIX: Row[] = [
   r('PATCH /my-profile/photo', GUARD, ALLOW, ALLOW),
   r('GET /my-profile/photo/original', GUARD, ALLOW, ALLOW),
   r('DELETE /my-profile/photo', GUARD, ALLOW, ALLOW),
+  r('GET /notifications', ALLOW, ALLOW, ALLOW),
+  r('GET /notifications/unread-count', ALLOW, ALLOW, ALLOW),
+  r('POST /notifications/read-all', ALLOW, ALLOW, ALLOW),
+  r('POST /notifications/:id/read', ALLOW, ALLOW, ALLOW),
 
   // First-login setup: trainees and trainers, always their own (already set up here: 409).
   r('GET /account-setup', GUARD, ALLOW, ALLOW),

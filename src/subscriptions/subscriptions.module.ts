@@ -1,3 +1,4 @@
+import { NotificationsModule } from '../notifications/notifications.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AttendanceEntity } from '../attendance/attendance.entity';
@@ -17,6 +18,7 @@ import { SubscriptionsService } from './subscriptions.service';
   imports: [
     CashRegisterModule,
     ProfilePhotosModule,
+    NotificationsModule,
     TypeOrmModule.forFeature([
       SubscriptionEntity,
       PlanEntity,

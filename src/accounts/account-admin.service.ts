@@ -1,3 +1,5 @@
+import { NotificationType } from '../notifications/notification-type.enum';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   BadRequestException,
   ConflictException,
@@ -44,6 +46,7 @@ export class AccountAdminService {
     @InjectRepository(AccountEntity)
     private readonly repo: Repository<AccountEntity>,
     private readonly photos: ProfilePhotosService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(query: ListAccountsQueryDto): Promise<AccountView[]> {
@@ -122,6 +125,12 @@ export class AccountAdminService {
           acc.trainerProfileId = trainer.id;
         }
         await m.save(acc);
+        // Done, whichever admin did it: read for every admin.
+        await this.notifications.resolve(
+          m,
+          NotificationType.ACCOUNT_WAITING,
+          acc.id,
+        );
       });
     } catch (error) {
       // A concurrent link of the same profile: the unique indexes decide.
@@ -156,6 +165,11 @@ export class AccountAdminService {
         );
       }
       await m.delete(AccountEntity, { id });
+      await this.notifications.remove(
+        m,
+        [NotificationType.ACCOUNT_WAITING],
+        id,
+      );
       return { id, deleted: true };
     });
   }
