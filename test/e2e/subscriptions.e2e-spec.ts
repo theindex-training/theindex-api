@@ -320,6 +320,88 @@ describe('Subscriptions (e2e)', () => {
     });
   });
 
+  it('SUB-43 POST /trainees/:id/subscriptions/preview: 200 with ISO dates, saves nothing; TRAINEE 403; DTO as the sale', async () => {
+    const c = ctx();
+    const admin = await c.loginAsAdmin();
+    const trainee = await c.trainee();
+    const trainer = await c.trainer('Coach');
+    const location = await c.location();
+    const plan = await c.punchPlan(1, 5000);
+    const url = `/api/trainees/${trainee.id}/subscriptions/preview`;
+
+    for (const trainedAt of [
+      '2026-11-02T16:00:00.000Z',
+      '2026-11-01T16:00:00.000Z',
+    ]) {
+      await c
+        .http()
+        .post('/api/attendance')
+        .set('Authorization', `Bearer ${admin}`)
+        .send({
+          traineeId: trainee.id,
+          trainerId: trainer.id,
+          locationId: location.id,
+          trainedAt,
+        })
+        .expect(201);
+    }
+    const [nov2, nov1] = (await c.attendanceRows()).sort(
+      (a, b) => b.trainedAt.getTime() - a.trainedAt.getTime(),
+    );
+
+    const res = await c
+      .http()
+      .post(url)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ planId: plan.id, startsAt: '2026-11-20' })
+      .expect(200);
+
+    expect(res.body).toEqual({
+      plan: { id: plan.id, title: plan.title, type: 'PUNCH' },
+      type: 'PUNCH',
+      startsAt: '2026-11-20T00:00:00.000Z',
+      endsAt: null,
+      paidCents: 5000,
+      initialCredits: 1,
+      creditsLeftAfter: 0,
+      covered: [
+        {
+          id: nov1.id,
+          trainedAt: '2026-11-01T16:00:00.000Z',
+          trainer: { id: trainer.id, name: 'Coach' },
+          location: { id: location.id, name: location.name },
+        },
+      ],
+      uncovered: [
+        {
+          id: nov2.id,
+          trainedAt: '2026-11-02T16:00:00.000Z',
+          trainer: { id: trainer.id, name: 'Coach' },
+          location: { id: location.id, name: location.name },
+          reason: 'NO_CREDITS_LEFT',
+        },
+      ],
+    });
+    expect(await c.subscriptionRows()).toHaveLength(0);
+    expect(await c.cashTxs()).toHaveLength(0);
+
+    const bad = await c
+      .http()
+      .post(url)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ planId: plan.id, discountCents: 100 })
+      .expect(400);
+    expect(Array.isArray(messageOf(bad.body))).toBe(true);
+
+    const traineeToken = await c.provisionAndLogin('trainee', trainee.id);
+    await c
+      .http()
+      .post(url)
+      .set('Authorization', `Bearer ${traineeToken}`)
+      .send({ planId: plan.id })
+      .expect(403);
+  });
+
   it('SUB-40 purchase over HTTP reconciles earlier UNPAID attendance (wiring check)', async () => {
     const c = ctx();
     const admin = await c.loginAsAdmin();

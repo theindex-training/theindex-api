@@ -22,12 +22,6 @@ Ordered by impact (money and data integrity first).
 - Why it looks unintended: the code has an explicit race branch ("Edge case (race): revert this attendance to UNPAID"), so the author expected the loser to be stored as UNPAID, not to fail. Not listed in `TEST_PLAN.md`; found while writing ATT-09. The same pattern (insert with FK, then lock the parent) probably applies to batch creates for trainees who share nothing, but that isn't tested.
 - Impact / who would notice: staff recording attendance from two devices at once (or a double-click / retry) for the same trainee get an error toast for one of them; the attendance is silently missing until re-entered. Low frequency, and no money is lost.
 
-## subscriptions: buying a TIME pass pays for ALL unpaid attendance, even outside its window
-- Test: `src/subscriptions/subscriptions.service.int-spec.ts` > `SUB-13 TIME marks ALL unpaid attendance PAID, even outside [startsAt, endsAt)`
-- Current behavior: on purchase, every UNPAID attendance of the trainee is marked PAID and linked to the new TIME sub, including attendance months before `startsAt` or after `endsAt`. The resolver (used for new attendance) only matches `startsAt <= trainedAt < endsAt`.
-- Why it looks unintended: the two code paths disagree on what a TIME pass covers. A one-month pass can retroactively cover a whole year of unpaid visits.
-- Impact / who would notice: the owner (lost revenue on old unpaid visits) and trainers (that pass's pro-rata value is spread over many more attendances, so each one pays less in settlements).
-
 ## attendance: future-dated and exact duplicate attendance are accepted
 - Test: `src/attendance/attendance.service.int-spec.ts` > `ATT-08 future-dated and exact duplicate attendance are accepted; each consumes a credit`
 - Current behavior: `create` accepts any `trainedAt`, including far in the future, and the same trainee + same `trainedAt` can be recorded any number of times. Each duplicate consumes a PUNCH credit.
@@ -219,6 +213,12 @@ Ordered by impact (money and data integrity first).
 # Fixed
 
 Entries move here once the behavior is fixed. The tests named here now assert the corrected behavior.
+
+## subscriptions: buying a TIME pass paid for ALL unpaid attendance, even outside its window (fixed Nov 2026)
+- Tests: `src/subscriptions/subscriptions.service.int-spec.ts` > `SUB-13 TIME pays only the unpaid attendance inside [startsAt, endsAt); the rest stays UNPAID`, `SUB-17 …`; `src/subscriptions/sale-coverage.spec.ts` > `SC-04`, `SC-05`
+- Old behavior: on purchase, every UNPAID attendance of the trainee was marked PAID and linked to the new TIME pass, including attendance months before `startsAt` or after `endsAt`, while the resolver (new attendance) only matched `startsAt <= trainedAt < endsAt`. A one-month pass could cover a year of unpaid visits, and its value was spread over all of them in settlements.
+- Fix: one pure rule, `subscriptions/sale-coverage.ts` (`saleCoverage`), decides what a sale pays: a PUNCH card the oldest unpaid trainings up to its credits (unchanged), a TIME pass only those inside its period. The sale and its new preview (`POST /api/trainees/:traineeId/subscriptions/preview`, which the front shows before confirming) both use it. The unpaid rows are now locked while a sale pays them.
+- Remaining impact: trainings already paid this way in production stay as they are (the owner's decision); a read-only query in the PR counts them.
 
 ## subscriptions: deleting a subscription did not reverse its payment (fixed Nov 2026)
 - Tests: `src/subscriptions/subscriptions.service.int-spec.ts` > the four `SUB-21 …` tests (incl. `SUB-21 deleting takes the sale back out of the cash register; both rows keep the sale's details`, `SUB-21 refused (409) when the cash register holds less than the sale; nothing changes`); `test/e2e/subscriptions.e2e-spec.ts` > `SUB-40 …`, `SUB-42 …`; `src/cash-register/cash-register.service.int-spec.ts` > `CR-08 …`

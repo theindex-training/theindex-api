@@ -299,12 +299,13 @@ describe('SubscriptionsService (integration)', () => {
       expect(rows.every((r) => r.paymentStatus === PAID)).toBe(true);
     });
 
-    // CHARACTERIZATION: possibly unintended
-    it('SUB-13 TIME marks ALL unpaid attendance PAID, even outside [startsAt, endsAt)', async () => {
+    it('SUB-13 TIME pays only the unpaid attendance inside [startsAt, endsAt); the rest stays UNPAID', async () => {
       const fx = fixtures();
       const { trainee, attend } = await world(fx);
       const before = await attend('2025-11-01T10:00:00Z');
+      const first = await attend('2025-12-01T00:00:00Z');
       const inside = await attend('2025-12-10T10:00:00Z');
+      const atEnd = await attend('2025-12-31T00:00:00Z');
       const after = await attend('2026-03-01T10:00:00Z');
       const plan = await fx.timePlan(30, 6000);
 
@@ -312,13 +313,19 @@ describe('SubscriptionsService (integration)', () => {
         startsAt: '2025-12-01T00:00:00Z',
       });
 
-      for (const row of [before, inside, after]) {
+      for (const row of [first, inside]) {
         expect(await fx.att(row.id)).toMatchObject({
           paymentStatus: PAID,
           subscriptionId: sub.id,
         });
       }
-      // The resolver itself would not match the out-of-window ones.
+      for (const row of [before, atEnd, after]) {
+        expect(await fx.att(row.id)).toMatchObject({
+          paymentStatus: UNPAID,
+          subscriptionId: null,
+        });
+      }
+      // The same rule as a training recorded later.
       expect(
         await fx.resolver.resolveForAttendance(trainee.id, before.trainedAt),
       ).toBeNull();
@@ -369,6 +376,117 @@ describe('SubscriptionsService (integration)', () => {
         subscriptionId: sub.id,
       });
       expect(sub.remainingCredits).toBe(2);
+    });
+  });
+
+  describe('preview (POST /trainees/:id/subscriptions/preview)', () => {
+    it('SUB-16 a card for 8 with 10 unpaid: the 8 oldest covered, 2 stay unpaid; nothing is saved', async () => {
+      const fx = fixtures();
+      const { trainee, trainer, loc, attend } = await world(fx);
+      const rows: Awaited<ReturnType<typeof attend>>[] = [];
+      for (let day = 10; day >= 1; day--) {
+        rows.unshift(
+          await attend(`2026-11-${String(day).padStart(2, '0')}T16:00:00Z`),
+        );
+      }
+      const plan = await fx.punchPlan(8, 8000, { title: 'Card 8' });
+
+      const preview = await fx.subscriptions.previewForTrainee(trainee.id, {
+        planId: plan.id,
+        startsAt: '2026-11-20',
+      });
+
+      expect(preview).toMatchObject({
+        plan: { id: plan.id, title: 'Card 8', type: PlanType.PUNCH },
+        type: PlanType.PUNCH,
+        paidCents: 8000,
+        initialCredits: 8,
+        creditsLeftAfter: 0,
+        endsAt: null,
+      });
+      expect(preview.startsAt.toISOString()).toBe('2026-11-20T00:00:00.000Z');
+      expect(preview.covered.map((c) => c.id)).toEqual(
+        rows.slice(0, 8).map((r) => r.id),
+      );
+      expect(preview.covered[0]).toEqual({
+        id: rows[0].id,
+        trainedAt: new Date('2026-11-01T16:00:00Z'),
+        trainer: { id: trainer.id, name: 'Coach' },
+        location: { id: loc.id, name: 'Main' },
+      });
+      expect(preview.uncovered.map((u) => [u.id, u.reason])).toEqual([
+        [rows[8].id, 'NO_CREDITS_LEFT'],
+        [rows[9].id, 'NO_CREDITS_LEFT'],
+      ]);
+
+      expect(await fx.subscriptionRows()).toHaveLength(0);
+      expect(await fx.cashTxs()).toHaveLength(0);
+      const stored = await fx.attendanceRows();
+      expect(stored.every((r) => r.paymentStatus === UNPAID)).toBe(true);
+    });
+
+    it('SUB-17 a time pass from Nov 6: Nov 1 and Nov 4 stay unpaid, Nov 7 is covered, and the sale does the same', async () => {
+      const fx = fixtures();
+      const { trainee, attend } = await world(fx);
+      const nov1 = await attend('2026-11-01T16:00:00Z');
+      const nov4 = await attend('2026-11-04T05:00:00Z');
+      const nov7 = await attend('2026-11-07T16:00:00Z');
+      const plan = await fx.monthPlan(1, 6000);
+      const body = { planId: plan.id, startsAt: '2026-11-06' };
+
+      const preview = await fx.subscriptions.previewForTrainee(
+        trainee.id,
+        body,
+      );
+
+      expect(preview.endsAt!.toISOString()).toBe('2026-12-05T22:00:00.000Z');
+      expect(preview.creditsLeftAfter).toBeNull();
+      expect(preview.covered.map((c) => c.id)).toEqual([nov7.id]);
+      expect(preview.uncovered.map((u) => [u.id, u.reason])).toEqual([
+        [nov1.id, 'BEFORE_START'],
+        [nov4.id, 'BEFORE_START'],
+      ]);
+
+      const sub = await fx.buy(trainee.id, plan.id, {
+        startsAt: body.startsAt,
+      });
+
+      expect(await fx.att(nov7.id)).toMatchObject({
+        paymentStatus: PAID,
+        subscriptionId: sub.id,
+      });
+      for (const row of [nov1, nov4]) {
+        expect(await fx.att(row.id)).toMatchObject({
+          paymentStatus: UNPAID,
+          subscriptionId: null,
+        });
+      }
+    });
+
+    it('SUB-18 fails like the sale: inactive plan or trainee -> 400, and paidCents is as sent', async () => {
+      const fx = fixtures();
+      const { trainee } = await world(fx);
+      const retired = await fx.punchPlan(5, 5000, { isActive: false });
+      const plan = await fx.punchPlan(5, 5000);
+      const gone = await fx.trainee('Gone', { isActive: false });
+
+      const noPlan = await rejectionOf(
+        fx.subscriptions.previewForTrainee(trainee.id, { planId: retired.id }),
+      );
+      expect(noPlan).toBeInstanceOf(BadRequestException);
+      expect(noPlan.message).toBe('Plan not found or inactive');
+
+      const noTrainee = await rejectionOf(
+        fx.subscriptions.previewForTrainee(gone.id, { planId: plan.id }),
+      );
+      expect(noTrainee).toBeInstanceOf(BadRequestException);
+      expect(noTrainee.message).toBe('Trainee not found or inactive');
+
+      const free = await fx.subscriptions.previewForTrainee(trainee.id, {
+        planId: plan.id,
+        paidCents: 0,
+      });
+      expect(free).toMatchObject({ paidCents: 0, covered: [], uncovered: [] });
     });
   });
 

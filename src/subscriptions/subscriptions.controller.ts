@@ -4,12 +4,13 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  HttpCode,
   Param,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -45,6 +46,19 @@ export class SubscriptionsController {
         'TRAINEE can only access subscriptions for their own trainee profile',
       );
     }
+  }
+
+  @ApiOperation({
+    summary:
+      "ADMIN, TRAINER: what selling this subscription would do, saving nothing (the body of the sale). Its terms, and which of the trainee's unpaid trainings it would pay (`covered`) and which would stay unpaid (`uncovered`, with `reason`: BEFORE_START, AFTER_END, NO_CREDITS_LEFT), oldest first. Fails like the sale.",
+  })
+  @HttpCode(200)
+  @Post('trainees/:traineeId/subscriptions/preview')
+  preview(
+    @Param('traineeId') traineeId: string,
+    @Body() dto: CreateSubscriptionDto,
+  ) {
+    return this.subsService.previewForTrainee(traineeId, dto);
   }
 
   @Post('trainees/:traineeId/subscriptions')
