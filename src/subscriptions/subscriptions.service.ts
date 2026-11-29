@@ -14,6 +14,7 @@ import { PlanEntity } from '../plans/plan.entity';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { SubscriptionResolverService } from './subscription-resolver.service';
+import { saleCoverage } from './sale-coverage';
 import { SubscriptionEntity } from './subscription.entity';
 import { timePassEndsAt } from './time-pass-end';
 
@@ -35,51 +36,19 @@ export class SubscriptionsService {
 
   async createForTrainee(traineeId: string, dto: CreateSubscriptionDto) {
     return this.dataSource.transaction(async (manager) => {
-      const trainee = await manager
-        .getRepository(TraineeProfileEntity)
-        .findOne({
-          where: { id: traineeId, isActive: true },
-        });
-      if (!trainee)
-        throw new BadRequestException('Trainee not found or inactive');
-
-      const plan = await manager.getRepository(PlanEntity).findOne({
-        where: { id: dto.planId, isActive: true },
-      });
-      if (!plan) throw new BadRequestException('Plan not found or inactive');
-
-      if (
-        plan.type === PlanType.PUNCH &&
-        (!plan.credits || plan.credits <= 0)
-      ) {
-        throw new BadRequestException('Punch plan must have credits');
-      }
-      if (
-        plan.type === PlanType.TIME &&
-        !(plan.durationDays && plan.durationDays > 0) &&
-        !(plan.durationMonths && plan.durationMonths > 0)
-      ) {
-        throw new BadRequestException(
-          'Time plan must have durationDays or durationMonths',
-        );
-      }
-
-      const startsAt = dto.startsAt ? new Date(dto.startsAt) : new Date();
-      const paidCents = dto.paidCents ?? plan.priceCents;
-
+      const terms = await this.saleTerms(manager, traineeId, dto);
       const subscriptionRepo = manager.getRepository(SubscriptionEntity);
 
       const subscription = subscriptionRepo.create({
         traineeId,
-        planId: plan.id,
-        type: plan.type,
-        paidCents,
-        startsAt,
+        planId: terms.plan.id,
+        type: terms.type,
+        paidCents: terms.paidCents,
+        startsAt: terms.startsAt,
         status: SubscriptionStatus.ACTIVE,
-        endsAt:
-          plan.type === PlanType.TIME ? timePassEndsAt(startsAt, plan) : null,
-        initialCredits: plan.type === PlanType.PUNCH ? plan.credits! : null,
-        remainingCredits: plan.type === PlanType.PUNCH ? plan.credits! : null,
+        endsAt: terms.endsAt,
+        initialCredits: terms.credits,
+        remainingCredits: terms.credits,
       });
 
       const saved = await subscriptionRepo.save(subscription);
@@ -87,15 +56,98 @@ export class SubscriptionsService {
       await this.cashRegisterService.registerSubscriptionPayment(
         manager,
         saved.id,
-        paidCents,
+        terms.paidCents,
       );
 
-      // ✅ Reconcile unpaid attendance immediately after purchase
+      // Pays the trainee's unpaid trainings it covers, as its preview showed.
       await this.reconcileUnpaidAttendance(manager, traineeId, saved);
 
       // Reload (credits might have changed)
       return subscriptionRepo.findOneOrFail({ where: { id: saved.id } });
     });
+  }
+
+  /**
+   * What selling this subscription would do, saving nothing (`POST
+   * /trainees/:traineeId/subscriptions/preview`, the body of the sale): its terms, and which of the
+   * trainee's unpaid trainings it would pay (`covered`) and which would stay unpaid (`uncovered`,
+   * with why), oldest first, by `saleCoverage`. Fails like the sale does.
+   */
+  async previewForTrainee(traineeId: string, dto: CreateSubscriptionDto) {
+    const manager = this.dataSource.manager;
+    const terms = await this.saleTerms(manager, traineeId, dto);
+    const unpaid = await manager.getRepository(AttendanceEntity).find({
+      where: { traineeId, paymentStatus: AttendancePaymentStatus.UNPAID },
+      relations: { trainer: true, location: true },
+      order: { trainedAt: 'ASC', createdAt: 'ASC' },
+    });
+    const coverage = saleCoverage(terms, unpaid);
+
+    const view = (a: AttendanceEntity) => ({
+      id: a.id,
+      trainedAt: a.trainedAt,
+      trainer: { id: a.trainer.id, name: a.trainer.name },
+      location: a.location
+        ? { id: a.location.id, name: a.location.name }
+        : null,
+    });
+
+    return {
+      plan: { id: terms.plan.id, title: terms.plan.title, type: terms.type },
+      type: terms.type,
+      startsAt: terms.startsAt,
+      endsAt: terms.endsAt,
+      paidCents: terms.paidCents,
+      initialCredits: terms.credits,
+      creditsLeftAfter: coverage.creditsLeft,
+      covered: coverage.covered.map(view),
+      uncovered: coverage.uncovered.map((u) => ({
+        ...view(u.training),
+        reason: u.reason,
+      })),
+    };
+  }
+
+  /** Checks a sale (active trainee, active plan that can be sold) and works out its terms. */
+  private async saleTerms(
+    manager: EntityManager,
+    traineeId: string,
+    dto: CreateSubscriptionDto,
+  ) {
+    const trainee = await manager.getRepository(TraineeProfileEntity).findOne({
+      where: { id: traineeId, isActive: true },
+    });
+    if (!trainee)
+      throw new BadRequestException('Trainee not found or inactive');
+
+    const plan = await manager.getRepository(PlanEntity).findOne({
+      where: { id: dto.planId, isActive: true },
+    });
+    if (!plan) throw new BadRequestException('Plan not found or inactive');
+
+    if (plan.type === PlanType.PUNCH && (!plan.credits || plan.credits <= 0)) {
+      throw new BadRequestException('Punch plan must have credits');
+    }
+    if (
+      plan.type === PlanType.TIME &&
+      !(plan.durationDays && plan.durationDays > 0) &&
+      !(plan.durationMonths && plan.durationMonths > 0)
+    ) {
+      throw new BadRequestException(
+        'Time plan must have durationDays or durationMonths',
+      );
+    }
+
+    const startsAt = dto.startsAt ? new Date(dto.startsAt) : new Date();
+    return {
+      plan,
+      type: plan.type,
+      startsAt,
+      endsAt:
+        plan.type === PlanType.TIME ? timePassEndsAt(startsAt, plan) : null,
+      credits: plan.type === PlanType.PUNCH ? plan.credits! : null,
+      paidCents: dto.paidCents ?? plan.priceCents,
+    };
   }
 
   async exhaustPastEndTimeSubscriptions(): Promise<number> {
@@ -177,6 +229,11 @@ export class SubscriptionsService {
     });
   }
 
+  /**
+   * Pays the trainee's unpaid trainings that a new subscription covers (`saleCoverage`: a PUNCH card
+   * the oldest up to its credits, a TIME pass those inside its period). The unpaid rows are locked,
+   * so a training recorded or paid meanwhile is never paid twice.
+   */
   private async reconcileUnpaidAttendance(
     manager: EntityManager,
     traineeId: string,
@@ -185,65 +242,43 @@ export class SubscriptionsService {
     const attendanceRepo = manager.getRepository(AttendanceEntity);
     const subscriptionRepo = manager.getRepository(SubscriptionEntity);
 
-    // Get ALL unpaid attendances oldest first
-    const unpaid = await this.attRepo.find({
-      where: { traineeId, paymentStatus: AttendancePaymentStatus.UNPAID },
-      order: { trainedAt: 'ASC', createdAt: 'ASC' },
-    });
-
+    const unpaid = await attendanceRepo
+      .createQueryBuilder('a')
+      .setLock('pessimistic_write')
+      .where('a.traineeId = :traineeId', { traineeId })
+      .andWhere('a.paymentStatus = :unpaid', {
+        unpaid: AttendancePaymentStatus.UNPAID,
+      })
+      .orderBy('a.trainedAt', 'ASC')
+      .addOrderBy('a.createdAt', 'ASC')
+      .getMany();
     if (unpaid.length === 0) return;
 
-    if (subscription.type === PlanType.TIME) {
-      // TIME: mark all unpaid as paid, attach to this subscription
-      const ids = unpaid.map((a) => a.id);
+    const { covered, creditsLeft } = saleCoverage(
+      {
+        type: subscription.type,
+        startsAt: subscription.startsAt,
+        endsAt: subscription.endsAt,
+        credits: subscription.remainingCredits,
+      },
+      unpaid,
+    );
+    if (covered.length === 0) return;
 
-      await attendanceRepo
-        .createQueryBuilder()
-        .update(AttendanceEntity)
-        .set({
-          paymentStatus: AttendancePaymentStatus.PAID,
-          subscriptionId: subscription.id,
-        })
-        .whereInIds(ids)
-        .execute();
-
-      return;
-    }
-
-    // PUNCH: cover as many unpaid as credits allow
-    // Lock the subscription row (safety)
-    const locked = await subscriptionRepo
-      .createQueryBuilder('s')
-      .setLock('pessimistic_write')
-      .where('s.id = :id', { id: subscription.id })
-      .getOne();
-
-    if (!locked) return;
-
-    const available = locked.remainingCredits ?? 0;
-    if (available <= 0) return;
-
-    const toCover = unpaid.slice(0, available);
-    const idsToCover = toCover.map((a) => a.id);
-
-    // Update attendance rows: now PAID and linked to this subscription
     await attendanceRepo
       .createQueryBuilder()
       .update(AttendanceEntity)
       .set({
         paymentStatus: AttendancePaymentStatus.PAID,
-        subscriptionId: locked.id,
+        subscriptionId: subscription.id,
       })
-      .whereInIds(idsToCover)
+      .whereInIds(covered.map((a) => a.id))
       .execute();
 
-    // Consume credits
-    locked.remainingCredits = available - idsToCover.length;
-
-    if (locked.remainingCredits === 0) {
-      locked.status = SubscriptionStatus.EXHAUSTED;
+    if (subscription.type === PlanType.PUNCH) {
+      subscription.remainingCredits = creditsLeft;
+      if (creditsLeft === 0) subscription.status = SubscriptionStatus.EXHAUSTED;
+      await subscriptionRepo.save(subscription);
     }
-
-    await subscriptionRepo.save(locked);
   }
 }

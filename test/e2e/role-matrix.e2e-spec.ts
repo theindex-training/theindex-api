@@ -141,6 +141,7 @@ const MATRIX: Row[] = [
   r('GET /trainees/me/year-in-review', GUARD, GUARD, ALLOW),
 
   r('POST /trainees/:traineeId/subscriptions', ALLOW, ALLOW, GUARD),
+  r('POST /trainees/:traineeId/subscriptions/preview', ALLOW, ALLOW, GUARD),
   r('GET /trainees/:traineeId/subscriptions', ALLOW, ALLOW, OWN_SUBSCRIPTIONS),
   r('DELETE /subscriptions/:id', ALLOW, ALLOW, GUARD),
   r('GET /subscription-renewals', ALLOW, ALLOW, GUARD),
