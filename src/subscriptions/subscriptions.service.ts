@@ -17,6 +17,11 @@ import { SubscriptionResolverService } from './subscription-resolver.service';
 import { saleCoverage } from './sale-coverage';
 import { SubscriptionEntity } from './subscription.entity';
 import { timePassEndsAt } from './time-pass-end';
+import {
+  NotificationType,
+  SUBSCRIPTION_NOTIFICATION_TYPES,
+} from '../notifications/notification-type.enum';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @Injectable()
 export class SubscriptionsService {
@@ -32,6 +37,7 @@ export class SubscriptionsService {
     private readonly attRepo: Repository<AttendanceEntity>,
     private readonly cashRegisterService: CashRegisterService,
     private readonly resolver: SubscriptionResolverService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async createForTrainee(traineeId: string, dto: CreateSubscriptionDto) {
@@ -60,10 +66,32 @@ export class SubscriptionsService {
       );
 
       // Pays the trainee's unpaid trainings it covers, as its preview showed.
-      await this.reconcileUnpaidAttendance(manager, traineeId, saved);
+      const paidTrainings = await this.reconcileUnpaidAttendance(
+        manager,
+        traineeId,
+        saved,
+      );
 
       // Reload (credits might have changed)
-      return subscriptionRepo.findOneOrFail({ where: { id: saved.id } });
+      const sold = await subscriptionRepo.findOneOrFail({
+        where: { id: saved.id },
+      });
+      await this.notifications.notifyTrainee(
+        manager,
+        traineeId,
+        NotificationType.SUBSCRIPTION_SOLD,
+        sold.id,
+        {
+          planTitle: terms.plan.title,
+          subscriptionType: sold.type,
+          startsAt: sold.startsAt.toISOString(),
+          endsAt: sold.endsAt ? sold.endsAt.toISOString() : null,
+          credits: sold.initialCredits,
+          creditsLeft: sold.remainingCredits,
+          paidTrainings,
+        },
+      );
+      return sold;
     });
   }
 
@@ -215,6 +243,12 @@ export class SubscriptionsService {
         .execute();
 
       await subscriptionRepo.remove(subscription);
+      // Sold by mistake: what it told the trainee goes quietly too.
+      await this.notifications.remove(
+        manager,
+        SUBSCRIPTION_NOTIFICATION_TYPES,
+        id,
+      );
 
       // The freed trainings go to the trainee's other subscriptions, as they
       // would have when recorded (e.g. a card bought before this one was
@@ -238,7 +272,7 @@ export class SubscriptionsService {
     manager: EntityManager,
     traineeId: string,
     subscription: SubscriptionEntity,
-  ): Promise<void> {
+  ): Promise<number> {
     const attendanceRepo = manager.getRepository(AttendanceEntity);
     const subscriptionRepo = manager.getRepository(SubscriptionEntity);
 
@@ -252,7 +286,7 @@ export class SubscriptionsService {
       .orderBy('a.trainedAt', 'ASC')
       .addOrderBy('a.createdAt', 'ASC')
       .getMany();
-    if (unpaid.length === 0) return;
+    if (unpaid.length === 0) return 0;
 
     const { covered, creditsLeft } = saleCoverage(
       {
@@ -263,7 +297,7 @@ export class SubscriptionsService {
       },
       unpaid,
     );
-    if (covered.length === 0) return;
+    if (covered.length === 0) return 0;
 
     await attendanceRepo
       .createQueryBuilder()
@@ -280,5 +314,6 @@ export class SubscriptionsService {
       if (creditsLeft === 0) subscription.status = SubscriptionStatus.EXHAUSTED;
       await subscriptionRepo.save(subscription);
     }
+    return covered.length;
   }
 }

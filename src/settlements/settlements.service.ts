@@ -38,6 +38,11 @@ import {
 import { toGymLocalDate } from '../attendance/attendance-timezone.util';
 import { SettlementLineEntity } from './settlement-line.entity';
 import { SettlementEntity } from './settlement.entity';
+import { NotificationType } from '../notifications/notification-type.enum';
+import {
+  NotificationsService,
+  settlementParams,
+} from '../notifications/notifications.service';
 
 /** A training a report pays, as `GET /settlements/:id/allocations` lists it. */
 export interface AllocationView {
@@ -91,6 +96,7 @@ export class SettlementsService {
     @InjectRepository(SettlementEntity)
     private readonly settlementRepo: Repository<SettlementEntity>,
     private readonly cashRegisterService: CashRegisterService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /**
@@ -109,18 +115,24 @@ export class SettlementsService {
 
       const saved: SettlementEntity[] = [];
       for (const period of periodsDue(latest?.end ?? null, now)) {
-        saved.push(
-          await repo.save(
-            repo.create({
-              periodStart: period.periodStart,
-              periodEnd: period.periodEnd,
-              generatedAt: now,
-              status: SettlementStatus.DRAFT,
-              finalizedAt: null,
-              notes: null,
-            }),
-          ),
+        const report = await repo.save(
+          repo.create({
+            periodStart: period.periodStart,
+            periodEnd: period.periodEnd,
+            generatedAt: now,
+            status: SettlementStatus.DRAFT,
+            finalizedAt: null,
+            notes: null,
+          }),
         );
+        // Its period is over, so it waits for an admin to review and finalize it.
+        await this.notifications.notifyAdmins(
+          manager,
+          NotificationType.SETTLEMENT_READY,
+          report.id,
+          settlementParams(report),
+        );
+        saved.push(report);
       }
       return saved;
     });
@@ -314,6 +326,12 @@ export class SettlementsService {
 
       settlement.status = SettlementStatus.FINAL;
       settlement.finalizedAt = now;
+      // Done, whichever admin did it: read for every admin.
+      await this.notifications.resolve(
+        manager,
+        NotificationType.SETTLEMENT_READY,
+        settlement.id,
+      );
       return repo.save(settlement);
     });
   }

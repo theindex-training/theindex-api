@@ -1,3 +1,4 @@
+import { NotificationsModule } from '../notifications/notifications.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { GymLocationEntity } from '../gym-locations/gym-location.entity';
@@ -25,6 +26,7 @@ import { AttendanceService } from './attendance.service';
     ]),
     SubscriptionsModule,
     ProfilePhotosModule,
+    NotificationsModule,
   ],
   controllers: [AttendanceController],
   providers: [AttendanceService],

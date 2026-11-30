@@ -1,3 +1,4 @@
+import { NotificationsModule } from '../notifications/notifications.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AttendanceEntity } from '../attendance/attendance.entity';
@@ -13,6 +14,7 @@ import { SettlementsService } from './settlements.service';
 @Module({
   imports: [
     CashRegisterModule,
+    NotificationsModule,
     TypeOrmModule.forFeature([
       SettlementEntity,
       SettlementLineEntity,

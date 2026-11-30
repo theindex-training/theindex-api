@@ -644,6 +644,21 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **PP-03** [I] P0. Replace / re-crop / remove: a new crop gets new URLs and the previous files and rows go; a refused picture or crop keeps nothing and leaves the photo as it was; two pictures sent at once leave one photo and no stray files; deleting a profile for good removes its photo's files.
 - [x] **PP-04** [I+E] P1. Shown: `photo` in `GET`/`PATCH /my-profile`, `photoUrl` (thumbnail or null) on leaderboard rows and the records overview, for trainees and trainers, and on `GET /trainees`, `GET /trainees/:id`, `GET /trainers`, `GET /trainers/:id`, the trainees of `GET /attendance/sessions` and `GET /schedules/slots/:id`, the rows of `GET /subscription-renewals`, and the connected profile of accounts (`account-view.spec.ts` for the lookup). Over HTTP the crop comes as form fields (converted, checked: 400) or JSON; the kept picture is `private, no-store`.
 
+## 19. Notifications (new feature, tests written with it)
+- [x] **Module done** (pure: `notifications/notification-content.spec.ts`; services: `notifications/notifications.service.int-spec.ts`; HTTP: `test/e2e/notifications.e2e-spec.ts` and the role matrix)
+
+- [x] **NT-01** [U] P0. What an attendance notification says is left (`attendanceOutcome`): UNPAID without a paying subscription; PUNCH sums the active cards (0 LAST, up to 2 LOW); TIME counts the Sofia days to the latest active pass's last day (0 LAST, up to 7 LOW), ENDED for a pass that ended since.
+- [x] **NT-02** [U] P0. Time-pass notifications (`timePassAlerts`): ENDING from 7 days left, LAST_DAY on the last day, ENDED within 3 days of the end (EXHAUSTED or not yet); a day-based pass ending at 02:00 gets LAST_DAY the day before (Codex review); none when a later pass or a card with trainings left follows, for passes under 14 days or not started; two passes ending together give one.
+- [x] **NT-03** [U] P2. The job runs at the next 08:00 Europe/Sofia (winter and summer time).
+- [x] **NT-04** [I+E] P0. Saving attendance (single, batch) notifies each trainee's ACTIVE account once with the training and what is left; trainees without an account, or a disabled one, get nothing.
+- [x] **NT-05** [I] P1. Deleting an attendance deletes its notification and no other.
+- [x] **NT-06** [I] P1. A sale notifies the trainee with its terms and the unpaid trainings it paid; deleting the subscription deletes it.
+- [x] **NT-07** [I] P1. The daily job sends ENDING, LAST_DAY and ENDED once each per pass, nothing for a trainee whose next pass follows.
+- [x] **NT-08** [I] P0. A created report notifies every ACTIVE admin (not disabled admins, not trainers); finalizing it marks it read for all.
+- [x] **NT-09** [I+E] P0. A registration notifies the admins; connecting the account marks it read for all; deleting it deletes the notification.
+- [x] **NT-10** [I] P1. The daily job backfills pending items (drafts whose period is over, waiting accounts) once, also for admins added later, without repeating read ones; it deletes notifications older than 6 months.
+- [x] **NT-11** [I+E] P0. The reader's own only: newest first in pages with `total` and `unread`; mark one read (404 for someone else's, 400 for a bad id), mark all read.
+
 ---
 
 ## Out of scope
@@ -729,6 +744,7 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | POST | `/accounts/:id/link` | ✅ | 🔒 | 🔒 |
 | DELETE | `/accounts/:id/permanent` | ✅ | 🔒 | 🔒 |
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
+| GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET | `/plans`, `/plans/:id` | ✅ | ✅ | ✅ |
 | POST / PATCH / DELETE | `/plans`, `/plans/:id` | ✅ | ✅ | 🔒 |
 | GET | `/trainers`, `/trainers/:id` | ✅ | ✅ | ✅ (no class roles) |

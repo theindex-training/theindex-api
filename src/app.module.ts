@@ -16,6 +16,7 @@ import { GymLocationsModule } from './gym-locations/gym-locations.module';
 import { GymSubscriptionsModule } from './gym-subscriptions/gym-subscriptions.module';
 import { MediaModule } from './media/media.module';
 import { MyProfileModule } from './my-profile/my-profile.module';
+import { NotificationsModule } from './notifications/notifications.module';
 import { AccountSetupModule } from './account-setup/account-setup.module';
 import { PlansModule } from './plans/plans.module';
 import { PublicContentModule } from './public-content/public-content.module';
@@ -72,6 +73,7 @@ import { WorkoutsModule } from './workouts/workouts.module';
     SchedulesModule,
     MyProfileModule,
     AccountSetupModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService],
