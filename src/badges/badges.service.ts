@@ -5,6 +5,7 @@ import {
   BADGE_NOTIFICATION_TYPES,
   NotificationType,
 } from '../notifications/notification-type.enum';
+import { MediaService } from '../media/media.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { slotStartsAt } from '../schedules/booking-rules';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
@@ -61,6 +62,8 @@ export interface MonthlyChallengeView {
   /** Trainings with attendance saved in the month so far. */
   count: number;
   earned: EarnedView | null;
+  /** The month's artwork (512 px wide), null without one (the front draws it). */
+  imageUrl: string | null;
 }
 
 export interface AchievementLevelView {
@@ -70,6 +73,8 @@ export interface AchievementLevelView {
   earned: EarnedView | null;
   /** Share of active trainees who have it, 0–100 (rounded). */
   earnedByPercent: number;
+  /** The level's artwork, else the achievement's, else null (the front draws it). */
+  imageUrl: string | null;
 }
 
 export interface AchievementView {
@@ -81,6 +86,8 @@ export interface AchievementView {
   value: number;
   /** Weeks in a row only: the run still going. */
   current: number | null;
+  /** The achievement's own artwork, or null. */
+  imageUrl: string | null;
   levels: AchievementLevelView[];
 }
 
@@ -123,6 +130,7 @@ export class BadgesService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly notifications: NotificationsService,
+    private readonly media: MediaService,
   ) {}
 
   get launchDay(): string {
@@ -531,6 +539,16 @@ export class BadgesService {
     const earned = new Map(
       earnedRows.map((r) => [`${r.badgeId}|${r.level}`, r]),
     );
+    const images = await this.media.badgeImageUrls([
+      ...targets.map((t) => t.badge?.imageMediaId),
+      ...achievements.flatMap((a) => [
+        a.imageMediaId,
+        ...(a.levels ?? []).map((l) => l.imageMediaId),
+      ]),
+    ]);
+    const imageUrl = (...ids: (string | null | undefined)[]) =>
+      ids.map((id) => (id ? images.get(id)?.url : undefined)).find(Boolean) ??
+      null;
     const trainedAt = activity.trainings.map((t) => t.trainedAt);
     const current = monthOf(now);
 
@@ -548,6 +566,7 @@ export class BadgesService {
           baseline: t.baseline,
           count: trainingsInMonth(trainedAt, ym).length,
           earned: row ? view(row) : null,
+          imageUrl: imageUrl(t.badge?.imageMediaId),
         };
       })
       .sort((a, b) => compareMonths(b, a));
@@ -586,6 +605,7 @@ export class BadgesService {
             measure === AchievementMeasure.WEEK_STREAK
               ? weekStreak(trainedAt, now).current
               : null,
+          imageUrl: imageUrl(a.imageMediaId),
           levels: [...(a.levels ?? [])]
             .sort((x, y) => x.level - y.level)
             .map((l) => {
@@ -596,6 +616,7 @@ export class BadgesService {
                 material: l.material,
                 earned: row ? view(row) : null,
                 earnedByPercent: percent(a.id, l.level),
+                imageUrl: imageUrl(l.imageMediaId, a.imageMediaId),
               };
             }),
         };

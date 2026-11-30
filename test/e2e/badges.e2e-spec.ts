@@ -158,4 +158,104 @@ describe('Badges (e2e)', () => {
       .set('Authorization', `Bearer ${admin}`)
       .expect(404);
   });
+
+  it('BDG-52 the admin manages the achievements and the months; trainers and trainees can’t', async () => {
+    const c = ctx();
+    const service = c.app.get(BadgesService);
+    await service.ensureChallenges();
+    const admin = await c.loginAsAdmin();
+    const coach = await c.provisionAndLogin(
+      'trainer',
+      (await c.trainer('Coach')).id,
+    );
+
+    const created = await c
+      .http()
+      .post('/api/badges/achievements')
+      .set('Authorization', `Bearer ${admin}`)
+      .send({
+        name: '  Early Bird ',
+        measure: 'TRAININGS',
+        levels: [
+          { threshold: 5, material: 'CHALK' },
+          { threshold: 20, material: 'IRON' },
+        ],
+      })
+      .expect(201);
+    const body = created.body as {
+      id: string;
+      name: string;
+      levels: unknown[];
+    };
+    expect(body).toMatchObject({ name: 'Early Bird', isActive: true });
+    expect(body.levels).toHaveLength(2);
+
+    // Unknown fields, a material that isn't one, no levels: 400.
+    for (const bad of [
+      {
+        name: 'X',
+        measure: 'TRAININGS',
+        levels: [{ threshold: 1, material: 'CHALK' }],
+        kind: 'MONTHLY',
+      },
+      {
+        name: 'X',
+        measure: 'TRAININGS',
+        levels: [{ threshold: 1, material: 'WOOD' }],
+      },
+      { name: 'X', measure: 'TRAININGS', levels: [] },
+      {
+        name: 'X',
+        measure: 'SNATCH_KG',
+        levels: [{ threshold: 1, material: 'CHALK' }],
+      },
+    ]) {
+      await c
+        .http()
+        .post('/api/badges/achievements')
+        .set('Authorization', `Bearer ${admin}`)
+        .send(bad)
+        .expect(400);
+    }
+
+    const catalogue = await c
+      .http()
+      .get('/api/badges')
+      .set('Authorization', `Bearer ${admin}`)
+      .expect(200);
+    const months = (
+      catalogue.body as { months: { id: string; started: boolean }[] }
+    ).months;
+    expect(months.length).toBeGreaterThan(0);
+    const next = months.find((m) => !m.started)!;
+    await c
+      .http()
+      .patch(`/api/badges/months/${next.id}`)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ targetCeiling: 12 })
+      .expect(200);
+    await c
+      .http()
+      .patch(`/api/badges/achievements/${body.id}`)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ isActive: false })
+      .expect(200);
+    await c
+      .http()
+      .delete(`/api/badges/achievements/${body.id}`)
+      .set('Authorization', `Bearer ${admin}`)
+      .expect(200);
+
+    await c
+      .http()
+      .get('/api/badges')
+      .set('Authorization', `Bearer ${coach}`)
+      .expect(403);
+    await c
+      .http()
+      .post('/api/badges/achievements')
+      .set('Authorization', `Bearer ${coach}`)
+      .send({})
+      .expect(403);
+  });
 });

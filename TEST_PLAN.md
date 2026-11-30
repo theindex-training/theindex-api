@@ -667,6 +667,8 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **BDG-14..20** [U] P0. `evaluateBadges`: each level at the training that reached it (history included), a month at the training that reached its target, monthly wins counting a month won in the same run; unclaimed badges go or move with the data, claimed ones and inactive badges' stay.
 - [x] **BDG-30..38** [I] P0. Nothing before the launch day (December creates January's challenge); the launch run earns the history's badges with their dates in one `BADGES_EARNED` plus `MONTHLY_CHALLENGE_STARTED` with the target, and repeats nothing; saving attendance earns (one `BADGE_EARNED`, several `BADGES_EARNED`); deleting attendance takes back an unclaimed badge and its notification, never a claimed one; claim one / all (404 for someone else's), notifications read once nothing is left; bookings kept against real schedule rows; the share of active trainees; the starter set added once; a new month takes the latest month's rule.
 - [x] **BDG-50..51** [E] P0. `GET /badges/me` (with this month's target set on the way), claim and claim-all over HTTP (404 someone else's, 400 a bad id); staff read a trainee's (404 unknown), trainees can't, staff have no `/me`.
+- [x] **BDG-60..63** [I] P1. The admin's: an achievement created last with levels in order (thresholds must go up); levels changed in place, an earned level can't be dropped nor an earned achievement deleted, an unused one can; a month's rule changes only before it starts, floor above ceiling refused, a started month can be switched off; artwork as transparent WebPs 256/512 for a month and a level, replaced pictures removed with their files, shown on the trainee's overview (a level's own, else none), wrong targets 400/404.
+- [x] **BDG-52** [E] P1. The admin creates (DTO: trimmed name; unknown field, unknown material or measure, no levels 400), lists, changes a month's rule, deactivates and deletes; trainers get 403.
 
 ---
 
@@ -756,6 +758,7 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / POST | `/badges/me`, `/badges/me/claim-all`, `/badges/me/:id/claim` | 🔒 | 🔒 | ✅ (own) |
 | GET | `/badges/trainees/:traineeId` | ✅ | ✅ | 🔒 |
+| GET / POST / PATCH / DELETE / PUT | `/badges`, `/badges/achievements`, `/badges/achievements/:id`, `/badges/months/:id`, `/badges/:id/image`, `/badges/:id/levels/:level/image` | ✅ | 🔒 | 🔒 |
 | GET | `/plans`, `/plans/:id` | ✅ | ✅ | ✅ |
 | POST / PATCH / DELETE | `/plans`, `/plans/:id` | ✅ | ✅ | 🔒 |
 | GET | `/trainers`, `/trainers/:id` | ✅ | ✅ | ✅ (no class roles) |

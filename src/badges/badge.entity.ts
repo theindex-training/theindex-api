@@ -9,6 +9,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { MediaEntity } from '../media/media.entity';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
 
@@ -56,6 +57,14 @@ export class BadgeEntity {
   @Column({ type: 'smallint', nullable: true })
   targetCeiling!: number | null;
 
+  /** The artwork (a month's, or an achievement's for levels without their own); null: drawn by the front. */
+  @Column({ type: 'uuid', nullable: true })
+  imageMediaId!: string | null;
+
+  @ManyToOne(() => MediaEntity, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'imageMediaId' })
+  image?: MediaEntity | null;
+
   @Column({ type: 'boolean', default: true })
   isActive!: boolean;
 
@@ -98,6 +107,14 @@ export class BadgeLevelEntity {
 
   @Column({ type: 'varchar', length: 20 })
   material!: BadgeMaterial;
+
+  /** The level's own artwork (the badge's design in its material); null: the badge's, or drawn. */
+  @Column({ type: 'uuid', nullable: true })
+  imageMediaId!: string | null;
+
+  @ManyToOne(() => MediaEntity, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'imageMediaId' })
+  image?: MediaEntity | null;
 }
 
 /**

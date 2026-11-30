@@ -14,6 +14,7 @@ import {
   WorkoutEntity,
   WorkoutExerciseEntity,
 } from '../workouts/workout.entity';
+import { MediaModule } from '../media/media.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import {
   BadgeEntity,
@@ -21,6 +22,7 @@ import {
   MonthlyBadgeTargetEntity,
   TraineeBadgeEntity,
 } from './badge.entity';
+import { BadgesAdminService } from './badges-admin.service';
 import { BadgesCronService } from './badges-cron.service';
 import { BadgesController } from './badges.controller';
 import { BadgesService } from './badges.service';
@@ -46,9 +48,10 @@ import { BadgesService } from './badges.service';
       ExerciseEntity,
     ]),
     NotificationsModule,
+    MediaModule,
   ],
   controllers: [BadgesController],
-  providers: [BadgesService, BadgesCronService],
+  providers: [BadgesService, BadgesAdminService, BadgesCronService],
   exports: [BadgesService],
 })
 export class BadgesModule {}

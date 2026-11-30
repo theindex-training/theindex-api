@@ -35,6 +35,7 @@ import {
   UnsupportedImageError,
   processImage,
 } from './media-processing';
+import { BADGE_IMAGE_WIDTHS, badgeImageFiles } from './badge-image-processing';
 import { LocalMediaStorage, MediaStorage } from './media-storage';
 import {
   PROFILE_PHOTO_SIZES,
@@ -357,6 +358,75 @@ export class MediaService {
         }),
       );
     });
+  }
+
+  /**
+   * Stores a badge's artwork as public WebPs (badge-image-processing.ts). 400 for anything but a
+   * PNG, WebP or JPEG.
+   */
+  async storeBadgeImage(
+    file: UploadedMediaFile | undefined,
+    accountId: string | null,
+  ): Promise<MediaEntity> {
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('file is required');
+    }
+    let files: ProcessedFile[];
+    try {
+      files = await badgeImageFiles(file.buffer);
+    } catch (error) {
+      if (error instanceof UnsupportedImageError) {
+        throw new BadRequestException(error.message);
+      }
+      throw error;
+    }
+    const kind = MediaKind.BADGE_IMAGE;
+    const storage = this.storage(MEDIA_KINDS[kind].area);
+    const id = randomUUID();
+    const folder = itemFolder(kind, id);
+    const largest = files[files.length - 1];
+    return this.writeThenRecord(storage, folder, async () => {
+      for (const f of files) await storage.write(`${folder}/${f.name}`, f.data);
+      return this.repo.save(
+        this.repo.create({
+          id,
+          kind,
+          masterPath: `${folder}/${largest.name}`,
+          width: largest.width,
+          height: largest.height,
+          variants: files.map((f) => fileOf(folder, f)),
+          originalFilename: originalName(file.originalname),
+          sizeBytes: files.reduce((sum, f) => sum + f.data.length, 0),
+          uploadedByAccountId: accountId,
+        }),
+      );
+    });
+  }
+
+  /**
+   * The URLs of badge images, by id (`url` 512 px wide, `smallUrl` 256); ids that aren't a badge
+   * image are left out. Needs the media settings only when there is something to resolve.
+   */
+  async badgeImageUrls(
+    ids: (string | null | undefined)[],
+  ): Promise<Map<string, { url: string; smallUrl: string }>> {
+    const unique = [...new Set(ids.filter((id): id is string => !!id))];
+    const result = new Map<string, { url: string; smallUrl: string }>();
+    if (!unique.length) return result;
+    const rows = await this.repo.find({
+      where: { id: In(unique), kind: MediaKind.BADGE_IMAGE },
+    });
+    if (!rows.length) return result;
+    const { publicUrl } = this.setup().config;
+    for (const row of rows) {
+      const bySize = (width: number) =>
+        row.variants?.find((v) => v.width === width)?.path ?? row.masterPath;
+      result.set(row.id, {
+        url: `${publicUrl}/${row.masterPath}`,
+        smallUrl: `${publicUrl}/${bySize(BADGE_IMAGE_WIDTHS[0])}`,
+      });
+    }
+    return result;
   }
 
   /** A profile photo original, to stream it to its owner. 404 when it (or its file) is gone. */
