@@ -167,7 +167,9 @@ describe('BadgesAdminService (integration)', () => {
     freezeTime('2027-01-15T08:00:00Z');
     await badges(fx).ensureChallenges(new Date());
     const { months } = await admin(fx).catalogue(new Date());
-    const [february, january] = months;
+    expect(months).toHaveLength(12);
+    const january = months.find((m) => m.month === 1)!;
+    const february = months.find((m) => m.month === 2)!;
     expect(january).toMatchObject({ year: 2027, month: 1, started: true });
     expect(february).toMatchObject({ year: 2027, month: 2, started: false });
 
@@ -290,6 +292,6 @@ describe('BadgesAdminService (integration)', () => {
       await fx.ds.getRepository(BadgeEntity).countBy({
         kind: BadgeKind.MONTHLY,
       }),
-    ).toBe(2);
+    ).toBe(12);
   });
 });

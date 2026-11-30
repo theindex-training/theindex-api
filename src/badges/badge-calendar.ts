@@ -52,6 +52,27 @@ export function compareMonths(a: YearMonth, b: YearMonth): number {
   return a.year * 12 + a.month - (b.year * 12 + b.month);
 }
 
+/**
+ * The months whose challenge should exist at `now`: from this month (never before the launch
+ * month) to the end of the year, and from December the whole next year too, so staff can prepare
+ * a year's artwork at once. Before the launch, the launch month's year.
+ */
+export function challengeMonths(launchDay: string, now: Date): YearMonth[] {
+  const launch = monthOfDay(launchDay);
+  const current = monthOf(now);
+  const start = compareMonths(current, launch) >= 0 ? current : launch;
+  const lastYear = Math.max(addMonths(current, 1).year, start.year);
+  const months: YearMonth[] = [];
+  for (
+    let ym = start;
+    compareMonths(ym, { year: lastYear, month: 12 }) <= 0;
+    ym = addMonths(ym, 1)
+  ) {
+    months.push(ym);
+  }
+  return months;
+}
+
 /** The month's bounds as instants: from its first day 00:00 Sofia, up to (not including) the next month's. */
 export function monthBounds(ym: YearMonth): { from: Date; to: Date } {
   const next = addMonths(ym, 1);

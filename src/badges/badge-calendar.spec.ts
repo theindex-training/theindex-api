@@ -2,6 +2,7 @@ import {
   addMonths,
   badgesLaunched,
   badgesLaunchDay,
+  challengeMonths,
   monthBounds,
   monthOf,
   nextBadgesRun,
@@ -47,5 +48,31 @@ describe('badge calendar', () => {
     expect(nextBadgesRun(new Date('2026-12-31T22:10:00Z')).toISOString()).toBe(
       '2027-01-01T22:10:00.000Z',
     );
+  });
+
+  it('BDG-21 challenges exist for the rest of the year, from December for the next year too', () => {
+    const months = (now: string, launch = '2027-01-01') =>
+      challengeMonths(launch, new Date(now)).map(
+        (m) => `${m.year}-${String(m.month).padStart(2, '0')}`,
+      );
+    // Before the launch: the launch year, all twelve months.
+    expect(months('2026-11-30T10:00:00Z')).toEqual(
+      Array.from(
+        { length: 12 },
+        (_, i) => `2027-${String(i + 1).padStart(2, '0')}`,
+      ),
+    );
+    // During the year: this month to December.
+    expect(months('2027-09-15T10:00:00Z')).toEqual([
+      '2027-09',
+      '2027-10',
+      '2027-11',
+      '2027-12',
+    ]);
+    // December (Sofia): this month and the whole next year.
+    const december = months('2027-11-30T22:30:00Z');
+    expect(december[0]).toBe('2027-12');
+    expect(december).toHaveLength(13);
+    expect(december[12]).toBe('2028-12');
   });
 });

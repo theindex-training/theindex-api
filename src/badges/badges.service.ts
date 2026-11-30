@@ -14,10 +14,10 @@ import {
   addMonths,
   badgesLaunched,
   badgesLaunchDay,
+  challengeMonths,
   compareMonths,
   monthBounds,
   monthOf,
-  monthOfDay,
   YearMonth,
 } from './badge-calendar';
 import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
@@ -175,16 +175,13 @@ export class BadgesService {
   }
 
   /**
-   * Makes sure this month's and next month's challenges exist (never before the launch month), so
-   * no month goes without one and staff can prepare next month's. A new one takes the rule of the
-   * latest month, else the default. Returns how many were created.
+   * Makes sure the challenges of `challengeMonths` exist: the rest of this year (never before the
+   * launch month), and from December the whole next year, so staff can upload a year's artwork at
+   * once. A new one takes the rule of the latest month, else the default. Returns how many were
+   * created.
    */
   async ensureChallenges(now = new Date()): Promise<number> {
-    const launch = monthOfDay(this.launchDay);
-    const current = monthOf(now);
-    const months = [current, addMonths(current, 1)].filter(
-      (ym) => compareMonths(ym, launch) >= 0,
-    );
+    const months = challengeMonths(this.launchDay, now);
     let created = 0;
     for (const ym of months) {
       const latest = await this.dataSource.getRepository(BadgeEntity).findOne({

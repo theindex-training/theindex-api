@@ -85,7 +85,7 @@ describe('BadgesService (integration)', () => {
     await badges(fx).seedLibrary();
   }
 
-  it('BDG-30 before the launch day nothing is earned; December prepares January’s challenge', async () => {
+  it('BDG-30 before the launch day nothing is earned; December prepares the launch year’s challenges', async () => {
     const fx = fixtures();
     await setUp(fx);
     const w = await world(fx);
@@ -94,11 +94,14 @@ describe('BadgesService (integration)', () => {
 
     expect(await earnedOf(fx, w.trainee.id)).toEqual([]);
     const run = await badges(fx).runDaily(new Date('2026-12-10T10:00:00Z'));
-    expect(run).toEqual({ challenges: 1, trainees: 0, earned: 0 });
-    const months = await fx.ds
-      .getRepository(BadgeEntity)
-      .find({ where: { kind: BadgeKind.MONTHLY } });
-    expect(months.map((m) => [m.year, m.month])).toEqual([[2027, 1]]);
+    expect(run).toEqual({ challenges: 12, trainees: 0, earned: 0 });
+    const months = await fx.ds.getRepository(BadgeEntity).find({
+      where: { kind: BadgeKind.MONTHLY },
+      order: { year: 'ASC', month: 'ASC' },
+    });
+    expect(months.map((m) => [m.year, m.month])).toEqual(
+      Array.from({ length: 12 }, (_, i) => [2027, i + 1]),
+    );
     expect(months[0]).toMatchObject({
       targetFloor: 4,
       targetStep: 2,
@@ -395,23 +398,27 @@ describe('BadgesService (integration)', () => {
     expect(rejected).toBeInstanceOf(NotFoundException);
   });
 
-  it('BDG-38 a new month takes the latest month’s rule', async () => {
+  it('BDG-38 December creates the next year, each month with the latest month’s rule', async () => {
     const fx = fixtures();
     freezeTime('2027-01-15T08:00:00Z');
-    await badges(fx).ensureChallenges(new Date());
+    expect(await badges(fx).ensureChallenges(new Date())).toBe(12);
+    expect(
+      await badges(fx).ensureChallenges(new Date('2027-06-10T08:00:00Z')),
+    ).toBe(0);
     await fx.ds
       .getRepository(BadgeEntity)
       .update(
-        { kind: BadgeKind.MONTHLY, year: 2027, month: 2 },
+        { kind: BadgeKind.MONTHLY, year: 2027, month: 12 },
         { targetCeiling: 12 },
       );
     expect(
-      await badges(fx).ensureChallenges(new Date('2027-02-10T08:00:00Z')),
-    ).toBe(1);
-    const march = await fx.ds
-      .getRepository(BadgeEntity)
-      .findOneByOrFail({ kind: BadgeKind.MONTHLY, year: 2027, month: 3 });
-    expect(march.targetCeiling).toBe(12);
+      await badges(fx).ensureChallenges(new Date('2027-12-10T08:00:00Z')),
+    ).toBe(12);
+    const next = await fx.ds.getRepository(BadgeEntity).find({
+      where: { kind: BadgeKind.MONTHLY, year: 2028 },
+    });
+    expect(next).toHaveLength(12);
+    expect(next.every((m) => m.targetCeiling === 12)).toBe(true);
   });
 
   it('BDG-39 a badge taken back leaves the "N badges" notification with what is left', async () => {
