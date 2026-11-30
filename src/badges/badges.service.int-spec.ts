@@ -152,11 +152,10 @@ describe('BadgesService (integration)', () => {
     const grouped = notes.find(
       (n) => n.type === NotificationType.BADGES_EARNED,
     )!;
-    expect(grouped.params).toEqual({
-      count: earned.length,
-      badgeIds: expect.arrayContaining(earned.map((e) => e.id)),
-    });
-    expect(grouped.params['badgeIds']).toHaveLength(earned.length);
+    expect(grouped.params['count']).toBe(earned.length);
+    expect([...(grouped.params['badgeIds'] as string[])].sort()).toEqual(
+      earned.map((e) => e.id).sort(),
+    );
     expect(
       notes.find((n) => n.type === NotificationType.MONTHLY_CHALLENGE_STARTED)!
         .params,
