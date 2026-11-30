@@ -182,7 +182,8 @@ function followedBy(
  * The time-pass notifications due at `now` (the daily job; each is sent once per pass, so a type
  * that is due again the next day changes nothing):
  * - `SUBSCRIPTION_ENDING`: up to `LOW_DAYS` days left (1 to 7);
- * - `SUBSCRIPTION_LAST_DAY`: today is its last day;
+ * - `SUBSCRIPTION_LAST_DAY`: today is its last day, or it ends before the next daily run (a
+ *   day-based pass ends at 02:00 of its last day, before the 08:00 run);
  * - `SUBSCRIPTION_ENDED`: it ended in the last `ENDED_GRACE_DAYS` days.
  * Only for passes of at least `MIN_ALERT_PASS_DAYS` days that have started, and never when
  * something else follows the pass (`followedBy`). `subscriptions` are all of the trainees'.
@@ -213,7 +214,11 @@ export function timePassAlerts(
     if (s.endsAt.getTime() > now.getTime()) {
       if (s.status !== SubscriptionStatus.ACTIVE) continue;
       const daysLeft = gymLocalDaysBetween(now, timePassLastInstant(s.endsAt));
-      if (daysLeft <= 0) type = NotificationType.SUBSCRIPTION_LAST_DAY;
+      // Ending before the next daily run is the last chance to tell, even when the last day is
+      // tomorrow: a day-based pass sold with a date-only start ends at 02:00 of its last day.
+      const endsBeforeNextRun = s.endsAt.getTime() - now.getTime() <= DAY_MS;
+      if (daysLeft <= 0 || endsBeforeNextRun)
+        type = NotificationType.SUBSCRIPTION_LAST_DAY;
       else if (daysLeft <= LOW_DAYS)
         type = NotificationType.SUBSCRIPTION_ENDING;
     } else if (

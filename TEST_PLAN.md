@@ -648,7 +648,7 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **Module done** (pure: `notifications/notification-content.spec.ts`; services: `notifications/notifications.service.int-spec.ts`; HTTP: `test/e2e/notifications.e2e-spec.ts` and the role matrix)
 
 - [x] **NT-01** [U] P0. What an attendance notification says is left (`attendanceOutcome`): UNPAID without a paying subscription; PUNCH sums the active cards (0 LAST, up to 2 LOW); TIME counts the Sofia days to the latest active pass's last day (0 LAST, up to 7 LOW), ENDED for a pass that ended since.
-- [x] **NT-02** [U] P0. Time-pass notifications (`timePassAlerts`): ENDING from 7 days left, LAST_DAY on the last day, ENDED within 3 days of the end (EXHAUSTED or not yet); none when a later pass or a card with trainings left follows, for passes under 14 days or not started; two passes ending together give one.
+- [x] **NT-02** [U] P0. Time-pass notifications (`timePassAlerts`): ENDING from 7 days left, LAST_DAY on the last day, ENDED within 3 days of the end (EXHAUSTED or not yet); a day-based pass ending at 02:00 gets LAST_DAY the day before (Codex review); none when a later pass or a card with trainings left follows, for passes under 14 days or not started; two passes ending together give one.
 - [x] **NT-03** [U] P2. The job runs at the next 08:00 Europe/Sofia (winter and summer time).
 - [x] **NT-04** [I+E] P0. Saving attendance (single, batch) notifies each trainee's ACTIVE account once with the training and what is left; trainees without an account, or a disabled one, get nothing.
 - [x] **NT-05** [I] P1. Deleting an attendance deletes its notification and no other.

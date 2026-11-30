@@ -175,6 +175,21 @@ describe('timePassAlerts (NT-02)', () => {
     ]);
   });
 
+  it('a day-based pass ending at 02:00 gets its last notice the day before (the job runs at 08:00)', () => {
+    // Sold with a date-only start (Nov 1 02:00 Sofia), 30 days: ends Dec 1 02:00 Sofia.
+    const daysPass = pass('2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z');
+    const at8 = (day: string) => new Date(`${day}T06:00:00Z`);
+    expect(types([daysPass], at8('2026-11-29'))).toEqual([
+      [daysPass.id, NotificationType.SUBSCRIPTION_ENDING],
+    ]);
+    expect(types([daysPass], at8('2026-11-30'))).toEqual([
+      [daysPass.id, NotificationType.SUBSCRIPTION_LAST_DAY],
+    ]);
+    expect(types([daysPass], at8('2026-12-01'))).toEqual([
+      [daysPass.id, NotificationType.SUBSCRIPTION_ENDED],
+    ]);
+  });
+
   it('nothing when a later pass or a card with trainings left follows it', () => {
     const ending = pass('2026-10-16T22:00:00Z', '2026-11-16T22:00:00Z');
     const nextPass = pass('2026-11-16T22:00:00Z', '2026-12-16T22:00:00Z');

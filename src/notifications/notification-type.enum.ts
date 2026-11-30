@@ -10,7 +10,10 @@ export enum NotificationType {
   SUBSCRIPTION_SOLD = 'SUBSCRIPTION_SOLD',
   /** TRAINEE: their time pass ends within `LOW_DAYS` days, nothing else follows it. */
   SUBSCRIPTION_ENDING = 'SUBSCRIPTION_ENDING',
-  /** TRAINEE: today is the last day of their time pass, nothing else follows it. */
+  /**
+   * TRAINEE: their time pass ends before the next daily run (its last day, or the day before when
+   * it ends early in the morning), nothing else follows it.
+   */
   SUBSCRIPTION_LAST_DAY = 'SUBSCRIPTION_LAST_DAY',
   /** TRAINEE: their time pass has ended and they have no other active subscription. */
   SUBSCRIPTION_ENDED = 'SUBSCRIPTION_ENDED',
