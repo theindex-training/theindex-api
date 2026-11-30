@@ -1,0 +1,178 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from 'typeorm';
+import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
+import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
+
+/**
+ * A badge trainees can earn: a month's challenge (`MONTHLY`, with the rule of its personal
+ * targets) or an achievement (`ACHIEVEMENT`, with its levels). Inactive badges earn nothing new;
+ * what was earned stays.
+ */
+@Entity('badges')
+@Index('UQ_badges_month', ['year', 'month'], {
+  unique: true,
+  where: `"kind" = 'MONTHLY'`,
+})
+export class BadgeEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'varchar', length: 20 })
+  kind!: BadgeKind;
+
+  /** An achievement's name (English only); null for a month, which the front names by its date. */
+  @Column({ type: 'varchar', length: 60, nullable: true })
+  name!: string | null;
+
+  /** What an achievement counts; null for a month. */
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  measure!: AchievementMeasure | null;
+
+  /** A month's year and month (1–12); null for an achievement. */
+  @Column({ type: 'smallint', nullable: true })
+  year!: number | null;
+
+  @Column({ type: 'smallint', nullable: true })
+  month!: number | null;
+
+  /** A month's target rule (`monthly-target.ts`): at least `targetFloor` ... */
+  @Column({ type: 'smallint', nullable: true })
+  targetFloor!: number | null;
+
+  /** ... the trainee's usual number of trainings plus `targetStep` ... */
+  @Column({ type: 'smallint', nullable: true })
+  targetStep!: number | null;
+
+  /** ... and at most `targetCeiling`. */
+  @Column({ type: 'smallint', nullable: true })
+  targetCeiling!: number | null;
+
+  @Column({ type: 'boolean', default: true })
+  isActive!: boolean;
+
+  /** Achievements are listed by it, then by name. */
+  @Column({ type: 'integer', default: 0 })
+  position!: number;
+
+  @OneToMany(() => BadgeLevelEntity, (level) => level.badge)
+  levels?: BadgeLevelEntity[];
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+
+  @UpdateDateColumn({ type: 'timestamptz' })
+  updatedAt!: Date;
+}
+
+/** One level of an achievement: reached at `threshold` (100 trainings), in a material. */
+@Entity('badge_levels')
+@Index(['badgeId', 'level'], { unique: true })
+export class BadgeLevelEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  badgeId!: string;
+
+  @ManyToOne(() => BadgeEntity, (badge) => badge.levels, {
+    onDelete: 'CASCADE',
+  })
+  @JoinColumn({ name: 'badgeId' })
+  badge?: BadgeEntity;
+
+  /** 1, 2, 3... in order of `threshold`. */
+  @Column({ type: 'smallint' })
+  level!: number;
+
+  @Column({ type: 'integer' })
+  threshold!: number;
+
+  @Column({ type: 'varchar', length: 20 })
+  material!: BadgeMaterial;
+}
+
+/**
+ * A trainee's target for a month's challenge, fixed when the month starts (or when the trainee is
+ * first seen in it) and never changed during the month.
+ */
+@Entity('monthly_badge_targets')
+@Index(['badgeId', 'traineeId'], { unique: true })
+@Index(['traineeId'])
+export class MonthlyBadgeTargetEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  badgeId!: string;
+
+  @ManyToOne(() => BadgeEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'badgeId' })
+  badge?: BadgeEntity;
+
+  @Column({ type: 'uuid' })
+  traineeId!: string;
+
+  @ManyToOne(() => TraineeProfileEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'traineeId' })
+  trainee?: TraineeProfileEntity;
+
+  /** Trainings to reach in the month. */
+  @Column({ type: 'smallint' })
+  target!: number;
+
+  /** The trainee's usual trainings a month when the target was set (`usualTrainings`). */
+  @Column({ type: 'smallint' })
+  baseline!: number;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/**
+ * A badge a trainee earned: a month (level 1) or an achievement's level. `earnedAt` is when it
+ * happened (the training that reached it, possibly long before badges existed); `claimedAt` when
+ * the trainee opened it in the app. Unclaimed ones are checked again on every change and go when
+ * no longer earned; claimed ones stay.
+ */
+@Entity('trainee_badges')
+@Index(['traineeId', 'badgeId', 'level'], { unique: true })
+@Index(['badgeId', 'level'])
+export class TraineeBadgeEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  traineeId!: string;
+
+  @ManyToOne(() => TraineeProfileEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'traineeId' })
+  trainee?: TraineeProfileEntity;
+
+  @Column({ type: 'uuid' })
+  badgeId!: string;
+
+  @ManyToOne(() => BadgeEntity, { onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'badgeId' })
+  badge?: BadgeEntity;
+
+  @Column({ type: 'smallint' })
+  level!: number;
+
+  @Column({ type: 'timestamptz' })
+  earnedAt!: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  claimedAt!: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+}

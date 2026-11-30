@@ -115,6 +115,11 @@ const MATRIX: Row[] = [
   r('GET /notifications/unread-count', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/read-all', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/:id/read', ALLOW, ALLOW, ALLOW),
+  // Badges: a trainee's own; staff read a trainee's.
+  r('GET /badges/me', GUARD, GUARD, ALLOW),
+  r('POST /badges/me/claim-all', GUARD, GUARD, ALLOW),
+  r('POST /badges/me/:id/claim', GUARD, GUARD, ALLOW),
+  r('GET /badges/trainees/:traineeId', ALLOW, ALLOW, GUARD),
 
   // First-login setup: trainees and trainers, always their own (already set up here: 409).
   r('GET /account-setup', GUARD, ALLOW, ALLOW),

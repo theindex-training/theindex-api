@@ -1,3 +1,4 @@
+import { BadgesModule } from '../badges/badges.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -27,6 +28,7 @@ import { AttendanceService } from './attendance.service';
     SubscriptionsModule,
     ProfilePhotosModule,
     NotificationsModule,
+    BadgesModule,
   ],
   controllers: [AttendanceController],
   providers: [AttendanceService],

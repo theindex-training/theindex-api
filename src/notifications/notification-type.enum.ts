@@ -21,7 +21,22 @@ export enum NotificationType {
   SETTLEMENT_READY = 'SETTLEMENT_READY',
   /** ADMIN: someone registered and their account waits to be connected (subject: the account). */
   ACCOUNT_WAITING = 'ACCOUNT_WAITING',
+  /** TRAINEE: they earned a badge (subject: the earned badge, a `trainee_badges` row). */
+  BADGE_EARNED = 'BADGE_EARNED',
+  /**
+   * TRAINEE: they earned several badges at once, e.g. their history's when badges start (subject:
+   * the first of them), `{ count }`.
+   */
+  BADGES_EARNED = 'BADGES_EARNED',
+  /** TRAINEE: a month's challenge started, with their target (subject: the target's row). */
+  MONTHLY_CHALLENGE_STARTED = 'MONTHLY_CHALLENGE_STARTED',
 }
+
+/** The types about earned badges, read once the badges are claimed and removed with them. */
+export const BADGE_NOTIFICATION_TYPES = [
+  NotificationType.BADGE_EARNED,
+  NotificationType.BADGES_EARNED,
+];
 
 /** The types about a subscription, removed with it when it is deleted (a sale made by mistake). */
 export const SUBSCRIPTION_NOTIFICATION_TYPES = [

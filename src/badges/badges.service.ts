@@ -1,0 +1,713 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import { AttendanceEntity } from '../attendance/attendance.entity';
+import {
+  BADGE_NOTIFICATION_TYPES,
+  NotificationType,
+} from '../notifications/notification-type.enum';
+import { NotificationsService } from '../notifications/notifications.service';
+import { slotStartsAt } from '../schedules/booking-rules';
+import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
+import {
+  addMonths,
+  badgesLaunched,
+  badgesLaunchDay,
+  compareMonths,
+  monthBounds,
+  monthOf,
+  monthOfDay,
+  YearMonth,
+} from './badge-calendar';
+import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
+import {
+  ActivityBooking,
+  ActivityTraining,
+  BadgeEvaluationInput,
+  evaluateBadges,
+  measureMilestones,
+  trainingsInMonth,
+  weekStreak,
+} from './badge-rules';
+import {
+  BadgeEntity,
+  BadgeLevelEntity,
+  MonthlyBadgeTargetEntity,
+  TraineeBadgeEntity,
+} from './badge.entity';
+import { STARTER_ACHIEVEMENTS } from './badge-library';
+import {
+  BASELINE_MONTHS,
+  DEFAULT_TARGET_RULE,
+  monthlyTarget,
+} from './monthly-target';
+
+/** An earned badge as the trainee's page shows it. */
+export interface EarnedView {
+  id: string;
+  earnedAt: Date;
+  claimedAt: Date | null;
+}
+
+/** A month's challenge for one trainee. */
+export interface MonthlyChallengeView {
+  badgeId: string;
+  year: number;
+  month: number;
+  /** When the month ends (exclusive). */
+  endsAt: Date;
+  target: number;
+  /** Their usual trainings a month when the target was set. */
+  baseline: number;
+  /** Trainings with attendance saved in the month so far. */
+  count: number;
+  earned: EarnedView | null;
+}
+
+export interface AchievementLevelView {
+  level: number;
+  threshold: number;
+  material: BadgeMaterial;
+  earned: EarnedView | null;
+  /** Share of active trainees who have it, 0–100 (rounded). */
+  earnedByPercent: number;
+}
+
+export interface AchievementView {
+  badgeId: string;
+  name: string;
+  measure: AchievementMeasure;
+  isActive: boolean;
+  /** The count the levels compare with (the longest run, for weeks in a row). */
+  value: number;
+  /** Weeks in a row only: the run still going. */
+  current: number | null;
+  levels: AchievementLevelView[];
+}
+
+/** A trainee's badges (`GET /api/badges/me`, and staff's view of a trainee). */
+export interface BadgesOverview {
+  launchDay: string;
+  launched: boolean;
+  /** Earned and not opened yet. */
+  toClaim: number;
+  /** This month's challenge, null when there is none (yet) for the trainee. */
+  month: MonthlyChallengeView | null;
+  /** Every month the trainee had a target for, newest first (this month included). */
+  months: MonthlyChallengeView[];
+  achievements: AchievementView[];
+}
+
+/** A badge just claimed, enough for the front to show it. */
+export interface ClaimedView extends EarnedView {
+  badgeId: string;
+  level: number;
+}
+
+const view = (row: TraineeBadgeEntity): EarnedView => ({
+  id: row.id,
+  earnedAt: row.earnedAt,
+  claimedAt: row.claimedAt,
+});
+
+/**
+ * Badges: monthly challenges with personal targets and achievements in levels, earned from the
+ * trainee's attendance and bookings (`badge-rules.ts`). A trainee's badges are worked out again
+ * after every change to their attendance (`refreshTrainees`) and by the daily job, which also sets
+ * each month's targets. Nothing is earned before the launch day (`BADGES_LAUNCH_DAY`); on it, the
+ * trainees' history earns what it earns, with its real dates, waiting to be claimed.
+ */
+@Injectable()
+export class BadgesService {
+  private readonly logger = new Logger(BadgesService.name);
+
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  get launchDay(): string {
+    return badgesLaunchDay(process.env.BADGES_LAUNCH_DAY);
+  }
+
+  // ---- the catalogue ----
+
+  /** Adds the starter achievements when there are none at all. Returns how many were added. */
+  async seedLibrary(): Promise<number> {
+    return this.dataSource.transaction(async (m) => {
+      const count = await m.count(BadgeEntity, {
+        where: { kind: BadgeKind.ACHIEVEMENT },
+      });
+      if (count > 0) return 0;
+      let position = 0;
+      for (const entry of STARTER_ACHIEVEMENTS) {
+        position += 1;
+        const badge = await m.save(
+          m.create(BadgeEntity, {
+            kind: BadgeKind.ACHIEVEMENT,
+            name: entry.name,
+            measure: entry.measure,
+            isActive: true,
+            position,
+          }),
+        );
+        await m.save(
+          entry.levels.map(([threshold, material], i) =>
+            m.create(BadgeLevelEntity, {
+              badgeId: badge.id,
+              level: i + 1,
+              threshold,
+              material,
+            }),
+          ),
+        );
+      }
+      return STARTER_ACHIEVEMENTS.length;
+    });
+  }
+
+  /**
+   * Makes sure this month's and next month's challenges exist (never before the launch month), so
+   * no month goes without one and staff can prepare next month's. A new one takes the rule of the
+   * latest month, else the default. Returns how many were created.
+   */
+  async ensureChallenges(now = new Date()): Promise<number> {
+    const launch = monthOfDay(this.launchDay);
+    const current = monthOf(now);
+    const months = [current, addMonths(current, 1)].filter(
+      (ym) => compareMonths(ym, launch) >= 0,
+    );
+    let created = 0;
+    for (const ym of months) {
+      const latest = await this.dataSource.getRepository(BadgeEntity).findOne({
+        where: { kind: BadgeKind.MONTHLY },
+        order: { year: 'DESC', month: 'DESC' },
+      });
+      const result = await this.dataSource
+        .createQueryBuilder()
+        .insert()
+        .into(BadgeEntity)
+        .values({
+          kind: BadgeKind.MONTHLY,
+          year: ym.year,
+          month: ym.month,
+          targetFloor: latest?.targetFloor ?? DEFAULT_TARGET_RULE.floor,
+          targetStep: latest?.targetStep ?? DEFAULT_TARGET_RULE.step,
+          targetCeiling: latest?.targetCeiling ?? DEFAULT_TARGET_RULE.ceiling,
+          isActive: true,
+        })
+        .orIgnore()
+        .execute();
+      if (Array.isArray(result.raw) && result.raw.length) created += 1;
+    }
+    return created;
+  }
+
+  // ---- working them out ----
+
+  /**
+   * Works out the trainees' badges again after their attendance changed. Never throws: badges must
+   * never stand in the way of saving attendance; a failure is logged and the daily job catches up.
+   */
+  async refreshTrainees(traineeIds: string[]): Promise<void> {
+    for (const traineeId of new Set(traineeIds)) {
+      try {
+        await this.refreshTrainee(traineeId);
+      } catch (error) {
+        this.logger.error(
+          `Could not work out the badges of trainee ${traineeId}; the daily job will try again.`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
+  }
+
+  /**
+   * Works out one trainee's badges: sets this month's target when it is missing, then adds what is
+   * newly earned, moves or removes what is unclaimed and no longer earned as it was, and tells the
+   * trainee about the new ones. Nothing before the launch day.
+   */
+  async refreshTrainee(
+    traineeId: string,
+    now = new Date(),
+  ): Promise<{ earned: number }> {
+    if (!badgesLaunched(this.launchDay, now)) return { earned: 0 };
+    return this.dataSource.transaction(async (m) => {
+      // One evaluation of a trainee at a time (attendance saves and the daily job may meet).
+      await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `badges:${traineeId}`,
+      ]);
+      const trainee = await m.findOne(TraineeProfileEntity, {
+        where: { id: traineeId },
+      });
+      if (!trainee) return { earned: 0 };
+
+      const activity = await this.activity(m, traineeId);
+      if (trainee.isActive) {
+        await this.ensureTarget(m, traineeId, activity.trainings, now);
+      }
+      const input = await this.evaluationInput(m, traineeId, activity, now);
+      const changes = evaluateBadges(input);
+
+      if (changes.remove.length) {
+        await m.delete(TraineeBadgeEntity, { id: In(changes.remove) });
+        for (const id of changes.remove) {
+          await this.notifications.remove(m, BADGE_NOTIFICATION_TYPES, id);
+        }
+      }
+      for (const u of changes.update) {
+        await m.update(
+          TraineeBadgeEntity,
+          { id: u.id },
+          { earnedAt: u.earnedAt },
+        );
+      }
+      const inserted: TraineeBadgeEntity[] = [];
+      for (const q of changes.insert) {
+        inserted.push(
+          await m.save(
+            m.create(TraineeBadgeEntity, {
+              traineeId,
+              badgeId: q.badgeId,
+              level: q.level,
+              earnedAt: q.earnedAt,
+              claimedAt: null,
+            }),
+          ),
+        );
+      }
+      await this.notifyEarned(m, traineeId, inserted);
+      return { earned: inserted.length };
+    });
+  }
+
+  /**
+   * The daily job (and its run on start): this and next month's challenges, then every active
+   * trainee's badges (which sets a new month's targets). Each trainee on their own, so one failure
+   * doesn't stop the others.
+   */
+  async runDaily(now = new Date()): Promise<{
+    challenges: number;
+    trainees: number;
+    earned: number;
+  }> {
+    const challenges = await this.ensureChallenges(now);
+    if (!badgesLaunched(this.launchDay, now)) {
+      return { challenges, trainees: 0, earned: 0 };
+    }
+    const trainees = await this.dataSource
+      .getRepository(TraineeProfileEntity)
+      .find({ select: { id: true }, where: { isActive: true } });
+    let earned = 0;
+    for (const t of trainees) {
+      try {
+        earned += (await this.refreshTrainee(t.id, now)).earned;
+      } catch (error) {
+        this.logger.error(
+          `Could not work out the badges of trainee ${t.id}.`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
+    return { challenges, trainees: trainees.length, earned };
+  }
+
+  /** One notification for a single new badge, one for several (the history's, on launch day). */
+  private async notifyEarned(
+    m: EntityManager,
+    traineeId: string,
+    inserted: TraineeBadgeEntity[],
+  ): Promise<void> {
+    if (!inserted.length) return;
+    if (inserted.length > 1) {
+      await this.notifications.notifyTrainee(
+        m,
+        traineeId,
+        NotificationType.BADGES_EARNED,
+        inserted[0].id,
+        { count: inserted.length },
+      );
+      return;
+    }
+    const row = inserted[0];
+    const badge = await m.findOneOrFail(BadgeEntity, {
+      where: { id: row.badgeId },
+    });
+    const level =
+      badge.kind === BadgeKind.ACHIEVEMENT
+        ? await m.findOne(BadgeLevelEntity, {
+            where: { badgeId: badge.id, level: row.level },
+          })
+        : null;
+    await this.notifications.notifyTrainee(
+      m,
+      traineeId,
+      NotificationType.BADGE_EARNED,
+      row.id,
+      {
+        kind: badge.kind,
+        name: badge.name,
+        year: badge.year,
+        month: badge.month,
+        level: row.level,
+        material: level?.material ?? null,
+        threshold: level?.threshold ?? null,
+        measure: badge.measure,
+      },
+    );
+  }
+
+  /**
+   * Sets the trainee's target for this month's challenge when it has none (the daily job on the
+   * month's first day, or the first change after it) from the last complete months, and tells them.
+   */
+  private async ensureTarget(
+    m: EntityManager,
+    traineeId: string,
+    trainings: ActivityTraining[],
+    now: Date,
+  ): Promise<void> {
+    const ym = monthOf(now);
+    const challenge = await m.findOne(BadgeEntity, {
+      where: {
+        kind: BadgeKind.MONTHLY,
+        year: ym.year,
+        month: ym.month,
+        isActive: true,
+      },
+    });
+    if (!challenge) return;
+    const has = await m.count(MonthlyBadgeTargetEntity, {
+      where: { badgeId: challenge.id, traineeId },
+    });
+    if (has) return;
+
+    const trainedAt = trainings.map((t) => t.trainedAt);
+    const counts = Array.from(
+      { length: BASELINE_MONTHS },
+      (_, i) => trainingsInMonth(trainedAt, addMonths(ym, -(i + 1))).length,
+    );
+    const { baseline, target } = monthlyTarget(counts, {
+      floor: challenge.targetFloor ?? DEFAULT_TARGET_RULE.floor,
+      step: challenge.targetStep ?? DEFAULT_TARGET_RULE.step,
+      ceiling: challenge.targetCeiling ?? DEFAULT_TARGET_RULE.ceiling,
+    });
+    const row = await m.save(
+      m.create(MonthlyBadgeTargetEntity, {
+        badgeId: challenge.id,
+        traineeId,
+        target,
+        baseline,
+      }),
+    );
+    await this.notifications.notifyTrainee(
+      m,
+      traineeId,
+      NotificationType.MONTHLY_CHALLENGE_STARTED,
+      row.id,
+      { year: ym.year, month: ym.month, target },
+    );
+  }
+
+  private async activity(
+    m: EntityManager,
+    traineeId: string,
+  ): Promise<{ trainings: ActivityTraining[]; bookings: ActivityBooking[] }> {
+    const attendance = await m.find(AttendanceEntity, {
+      select: { trainedAt: true, locationId: true },
+      where: { traineeId },
+    });
+    const bookings: { date: string; startTime: string; gymId: string }[] =
+      await m.query(
+        `SELECT to_char(s."date", 'YYYY-MM-DD') AS "date",
+                to_char(tt."startTime", 'HH24:MI') AS "startTime",
+                w."gymId" AS "gymId"
+           FROM schedule_bookings b
+           JOIN schedule_slots s ON s.id = b."slotId"
+           JOIN schedule_weeks w ON w.id = s."weekId"
+           JOIN training_times tt ON tt.id = s."trainingTimeId"
+          WHERE b."traineeId" = $1`,
+        [traineeId],
+      );
+    return {
+      trainings: attendance.map((a) => ({
+        trainedAt: a.trainedAt,
+        gymId: a.locationId,
+      })),
+      bookings: bookings.map((b) => ({
+        gymId: b.gymId,
+        startsAt: slotStartsAt(b.date, b.startTime),
+      })),
+    };
+  }
+
+  private async evaluationInput(
+    m: EntityManager,
+    traineeId: string,
+    activity: { trainings: ActivityTraining[]; bookings: ActivityBooking[] },
+    now: Date,
+  ): Promise<BadgeEvaluationInput> {
+    const [targets, achievements, existing] = await Promise.all([
+      m.find(MonthlyBadgeTargetEntity, {
+        where: { traineeId },
+        relations: { badge: true },
+      }),
+      m.find(BadgeEntity, {
+        where: { kind: BadgeKind.ACHIEVEMENT },
+        relations: { levels: true },
+      }),
+      m.find(TraineeBadgeEntity, { where: { traineeId } }),
+    ]);
+    return {
+      now,
+      ...activity,
+      challenges: targets.map((t) => ({
+        badgeId: t.badgeId,
+        year: t.badge!.year!,
+        month: t.badge!.month!,
+        target: t.target,
+        isActive: t.badge!.isActive,
+      })),
+      achievements: achievements
+        .filter((a) => a.measure)
+        .map((a) => ({
+          badgeId: a.id,
+          measure: a.measure!,
+          isActive: a.isActive,
+          levels: (a.levels ?? []).map((l) => ({
+            level: l.level,
+            threshold: l.threshold,
+          })),
+        })),
+      existing,
+    };
+  }
+
+  // ---- reading ----
+
+  /** Whether the trainee lacks a target for this month's challenge (the page then refreshes first). */
+  async missingTarget(traineeId: string, now = new Date()): Promise<boolean> {
+    if (!badgesLaunched(this.launchDay, now)) return false;
+    const ym = monthOf(now);
+    const challenge = await this.dataSource.getRepository(BadgeEntity).findOne({
+      where: {
+        kind: BadgeKind.MONTHLY,
+        year: ym.year,
+        month: ym.month,
+        isActive: true,
+      },
+    });
+    if (!challenge) return false;
+    const has = await this.dataSource
+      .getRepository(MonthlyBadgeTargetEntity)
+      .count({ where: { badgeId: challenge.id, traineeId } });
+    return has === 0;
+  }
+
+  /** A trainee's badges: this month, the months before, the achievements with their progress. */
+  async overview(traineeId: string, now = new Date()): Promise<BadgesOverview> {
+    const m = this.dataSource.manager;
+    const trainee = await m.findOne(TraineeProfileEntity, {
+      where: { id: traineeId },
+    });
+    if (!trainee) throw new NotFoundException('Trainee not found');
+
+    const activity = await this.activity(m, traineeId);
+    const [targets, achievements, earnedRows, rarity, activeTrainees] =
+      await Promise.all([
+        m.find(MonthlyBadgeTargetEntity, {
+          where: { traineeId },
+          relations: { badge: true },
+        }),
+        m.find(BadgeEntity, {
+          where: { kind: BadgeKind.ACHIEVEMENT },
+          relations: { levels: true },
+          order: { position: 'ASC', name: 'ASC' },
+        }),
+        m.find(TraineeBadgeEntity, { where: { traineeId } }),
+        this.rarity(m),
+        m.count(TraineeProfileEntity, { where: { isActive: true } }),
+      ]);
+
+    const earned = new Map(
+      earnedRows.map((r) => [`${r.badgeId}|${r.level}`, r]),
+    );
+    const trainedAt = activity.trainings.map((t) => t.trainedAt);
+    const current = monthOf(now);
+
+    const months = targets
+      .filter((t) => t.badge?.kind === BadgeKind.MONTHLY)
+      .map((t): MonthlyChallengeView => {
+        const ym: YearMonth = { year: t.badge!.year!, month: t.badge!.month! };
+        const row = earned.get(`${t.badgeId}|1`);
+        return {
+          badgeId: t.badgeId,
+          year: ym.year,
+          month: ym.month,
+          endsAt: monthBounds(ym).to,
+          target: t.target,
+          baseline: t.baseline,
+          count: trainingsInMonth(trainedAt, ym).length,
+          earned: row ? view(row) : null,
+        };
+      })
+      .sort((a, b) => compareMonths(b, a));
+
+    const monthIds = new Set(months.map((mo) => mo.badgeId));
+    const monthlyWins = earnedRows
+      .filter((r) => monthIds.has(r.badgeId))
+      .map((r) => r.earnedAt);
+    const percent = (badgeId: string, level: number) =>
+      activeTrainees
+        ? Math.round(
+            (100 * (rarity.get(`${badgeId}|${level}`) ?? 0)) / activeTrainees,
+          )
+        : 0;
+
+    const achievementViews = achievements
+      .filter(
+        (a) =>
+          a.measure &&
+          (a.isActive || earnedRows.some((r) => r.badgeId === a.id)),
+      )
+      .map((a): AchievementView => {
+        const measure = a.measure!;
+        const milestones = measureMilestones(
+          measure,
+          { ...activity, now },
+          monthlyWins,
+        );
+        return {
+          badgeId: a.id,
+          name: a.name ?? '',
+          measure,
+          isActive: a.isActive,
+          value: milestones.length,
+          current:
+            measure === AchievementMeasure.WEEK_STREAK
+              ? weekStreak(trainedAt, now).current
+              : null,
+          levels: [...(a.levels ?? [])]
+            .sort((x, y) => x.level - y.level)
+            .map((l) => {
+              const row = earned.get(`${a.id}|${l.level}`);
+              return {
+                level: l.level,
+                threshold: l.threshold,
+                material: l.material,
+                earned: row ? view(row) : null,
+                earnedByPercent: percent(a.id, l.level),
+              };
+            }),
+        };
+      });
+
+    return {
+      launchDay: this.launchDay,
+      launched: badgesLaunched(this.launchDay, now),
+      toClaim: earnedRows.filter((r) => !r.claimedAt).length,
+      month: months.find((mo) => compareMonths(mo, current) === 0) ?? null,
+      months,
+      achievements: achievementViews,
+    };
+  }
+
+  /** How many active trainees have each badge and level. */
+  private async rarity(m: EntityManager): Promise<Map<string, number>> {
+    const rows: { badgeId: string; level: number; count: string }[] = await m
+      .createQueryBuilder(TraineeBadgeEntity, 'tb')
+      .innerJoin(TraineeProfileEntity, 't', 't.id = tb.traineeId')
+      .select('tb.badgeId', 'badgeId')
+      .addSelect('tb.level', 'level')
+      .addSelect('COUNT(DISTINCT tb.traineeId)', 'count')
+      .where('t.isActive = true')
+      .groupBy('tb.badgeId')
+      .addGroupBy('tb.level')
+      .getRawMany();
+    return new Map(
+      rows.map((r) => [`${r.badgeId}|${r.level}`, Number(r.count)]),
+    );
+  }
+
+  // ---- claiming ----
+
+  /** Opens one of the trainee's badges (again: no change). 404 for anyone else's. */
+  async claim(traineeId: string, id: string): Promise<ClaimedView> {
+    return this.dataSource.transaction(async (m) => {
+      const row = await m.findOne(TraineeBadgeEntity, {
+        where: { id, traineeId },
+      });
+      if (!row) throw new NotFoundException('Badge not found');
+      if (!row.claimedAt) {
+        row.claimedAt = new Date();
+        await m.update(
+          TraineeBadgeEntity,
+          { id },
+          { claimedAt: row.claimedAt },
+        );
+      }
+      await this.readClaimedNotifications(m, traineeId, [id]);
+      return { ...view(row), badgeId: row.badgeId, level: row.level };
+    });
+  }
+
+  /** Opens all of the trainee's unclaimed badges, oldest first. */
+  async claimAll(traineeId: string): Promise<{ claimed: ClaimedView[] }> {
+    return this.dataSource.transaction(async (m) => {
+      const rows = await m.find(TraineeBadgeEntity, {
+        where: { traineeId, claimedAt: IsNull() },
+        order: { earnedAt: 'ASC' },
+      });
+      const claimedAt = new Date();
+      if (rows.length) {
+        await m.update(
+          TraineeBadgeEntity,
+          { id: In(rows.map((r) => r.id)) },
+          { claimedAt },
+        );
+      }
+      await this.readClaimedNotifications(
+        m,
+        traineeId,
+        rows.map((r) => r.id),
+      );
+      return {
+        claimed: rows.map((r) => ({
+          id: r.id,
+          earnedAt: r.earnedAt,
+          claimedAt,
+          badgeId: r.badgeId,
+          level: r.level,
+        })),
+      };
+    });
+  }
+
+  /**
+   * Marks a claimed badge's own notification as read, and every badge notification of the
+   * trainee's once nothing is left to claim (a "N badges" notification is about all of them).
+   */
+  private async readClaimedNotifications(
+    m: EntityManager,
+    traineeId: string,
+    claimedIds: string[],
+  ): Promise<void> {
+    await this.notifications.resolveSubjects(
+      m,
+      [NotificationType.BADGE_EARNED],
+      claimedIds,
+    );
+    const left = await m.count(TraineeBadgeEntity, {
+      where: { traineeId, claimedAt: IsNull() },
+    });
+    if (left) return;
+    const all = await m.find(TraineeBadgeEntity, {
+      select: { id: true },
+      where: { traineeId },
+    });
+    await this.notifications.resolveSubjects(
+      m,
+      BADGE_NOTIFICATION_TYPES,
+      all.map((r) => r.id),
+    );
+  }
+}

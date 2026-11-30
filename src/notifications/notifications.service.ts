@@ -126,6 +126,21 @@ export class NotificationsService {
       .update({ type, subjectId, readAt: IsNull() }, { readAt: new Date() });
   }
 
+  /** Marks the notifications of these types about these subjects as read. */
+  async resolveSubjects(
+    manager: EntityManager,
+    types: NotificationType[],
+    subjectIds: string[],
+  ): Promise<void> {
+    if (!subjectIds.length) return;
+    await manager
+      .getRepository(NotificationEntity)
+      .update(
+        { type: In(types), subjectId: In(subjectIds), readAt: IsNull() },
+        { readAt: new Date() },
+      );
+  }
+
   /** Deletes a subject's notifications of these types (what they told about was undone). */
   async remove(
     manager: EntityManager,

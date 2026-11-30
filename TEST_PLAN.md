@@ -659,6 +659,15 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **NT-10** [I] P1. The daily job backfills pending items (drafts whose period is over, waiting accounts) once, also for admins added later, without repeating read ones; it deletes notifications older than 6 months.
 - [x] **NT-11** [I+E] P0. The reader's own only: newest first in pages with `total` and `unread`; mark one read (404 for someone else's, 400 for a bad id), mark all read.
 
+## 20. Badges (new feature, tests written with it)
+- [x] **Module done** (pure: `badges/monthly-target.spec.ts`, `badges/badge-calendar.spec.ts`, `badges/badge-rules.spec.ts`; services: `badges/badges.service.int-spec.ts`; HTTP: `test/e2e/badges.e2e-spec.ts` and the role matrix)
+- [x] **BDG-01..06** [U] P0. A month's target: the usual trainings a month (the middle of the last 3 months with any, the lower middle of two, 0 with none) plus the step, between the floor and the ceiling (4, 2, 10 by default); floor = ceiling gives one target for all.
+- [x] **BDG-07..09** [U] P1. The launch day (2027-01-01 Sofia unless `BADGES_LAUNCH_DAY`), gym-local months, the daily job at 00:10 Sofia.
+- [x] **BDG-10..13** [U] P0. Bookings kept (attendance at a booked training's gym and start, each once), weeks in a row (Monday to Sunday Sofia; milestones when each length was first reached; the run still going counts last week), a month's trainings.
+- [x] **BDG-14..20** [U] P0. `evaluateBadges`: each level at the training that reached it (history included), a month at the training that reached its target, monthly wins counting a month won in the same run; unclaimed badges go or move with the data, claimed ones and inactive badges' stay.
+- [x] **BDG-30..38** [I] P0. Nothing before the launch day (December creates January's challenge); the launch run earns the history's badges with their dates in one `BADGES_EARNED` plus `MONTHLY_CHALLENGE_STARTED` with the target, and repeats nothing; saving attendance earns (one `BADGE_EARNED`, several `BADGES_EARNED`); deleting attendance takes back an unclaimed badge and its notification, never a claimed one; claim one / all (404 for someone else's), notifications read once nothing is left; bookings kept against real schedule rows; the share of active trainees; the starter set added once; a new month takes the latest month's rule.
+- [x] **BDG-50..51** [E] P0. `GET /badges/me` (with this month's target set on the way), claim and claim-all over HTTP (404 someone else's, 400 a bad id); staff read a trainee's (404 unknown), trainees can't, staff have no `/me`.
+
 ---
 
 ## Out of scope
@@ -745,6 +754,8 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | DELETE | `/accounts/:id/permanent` | ✅ | 🔒 | 🔒 |
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
+| GET / POST | `/badges/me`, `/badges/me/claim-all`, `/badges/me/:id/claim` | 🔒 | 🔒 | ✅ (own) |
+| GET | `/badges/trainees/:traineeId` | ✅ | ✅ | 🔒 |
 | GET | `/plans`, `/plans/:id` | ✅ | ✅ | ✅ |
 | POST / PATCH / DELETE | `/plans`, `/plans/:id` | ✅ | ✅ | 🔒 |
 | GET | `/trainers`, `/trainers/:id` | ✅ | ✅ | ✅ (no class roles) |
