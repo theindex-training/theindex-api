@@ -6,6 +6,7 @@ import {
   NotificationType,
 } from '../notifications/notification-type.enum';
 import { MediaService } from '../media/media.service';
+import { NotificationEntity } from '../notifications/notification.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { slotStartsAt } from '../schedules/booking-rules';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
@@ -241,9 +242,7 @@ export class BadgesService {
     if (!badgesLaunched(this.launchDay, now)) return { earned: 0 };
     return this.dataSource.transaction(async (m) => {
       // One evaluation of a trainee at a time (attendance saves and the daily job may meet).
-      await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-        `badges:${traineeId}`,
-      ]);
+      await lockTrainee(m, traineeId);
       const trainee = await m.findOne(TraineeProfileEntity, {
         where: { id: traineeId },
       });
@@ -259,8 +258,13 @@ export class BadgesService {
       if (changes.remove.length) {
         await m.delete(TraineeBadgeEntity, { id: In(changes.remove) });
         for (const id of changes.remove) {
-          await this.notifications.remove(m, BADGE_NOTIFICATION_TYPES, id);
+          await this.notifications.remove(
+            m,
+            [NotificationType.BADGE_EARNED],
+            id,
+          );
         }
+        await this.shrinkGroupedNotifications(m, changes.remove);
       }
       for (const u of changes.update) {
         await m.update(
@@ -332,7 +336,7 @@ export class BadgesService {
         traineeId,
         NotificationType.BADGES_EARNED,
         inserted[0].id,
-        { count: inserted.length },
+        { count: inserted.length, badgeIds: inserted.map((r) => r.id) },
       );
       return;
     }
@@ -362,6 +366,39 @@ export class BadgesService {
         measure: badge.measure,
       },
     );
+  }
+
+  /**
+   * Takes badges that are gone out of the "N badges" notifications that named them: the count
+   * follows what is left, and a notification with none left is deleted.
+   */
+  private async shrinkGroupedNotifications(
+    m: EntityManager,
+    removed: string[],
+  ): Promise<void> {
+    const rows = await m
+      .getRepository(NotificationEntity)
+      .createQueryBuilder('n')
+      .where('n.type = :type', { type: NotificationType.BADGES_EARNED })
+      .andWhere(`n.params -> 'badgeIds' ?| ARRAY[:...removed]::text[]`, {
+        removed,
+      })
+      .getMany();
+    const gone = new Set(removed);
+    for (const row of rows) {
+      const left = (row.params['badgeIds'] as string[]).filter(
+        (id) => !gone.has(id),
+      );
+      if (!left.length) {
+        await m.delete(NotificationEntity, { id: row.id });
+      } else {
+        await m.update(
+          NotificationEntity,
+          { id: row.id },
+          { params: { ...row.params, count: left.length, badgeIds: left } },
+        );
+      }
+    }
   }
 
   /**
@@ -654,6 +691,9 @@ export class BadgesService {
   /** Opens one of the trainee's badges (again: no change). 404 for anyone else's. */
   async claim(traineeId: string, id: string): Promise<ClaimedView> {
     return this.dataSource.transaction(async (m) => {
+      // Not while the trainee's badges are worked out again, which could take back what it read
+      // as unclaimed.
+      await lockTrainee(m, traineeId);
       const row = await m.findOne(TraineeBadgeEntity, {
         where: { id, traineeId },
       });
@@ -674,6 +714,7 @@ export class BadgesService {
   /** Opens all of the trainee's unclaimed badges, oldest first. */
   async claimAll(traineeId: string): Promise<{ claimed: ClaimedView[] }> {
     return this.dataSource.transaction(async (m) => {
+      await lockTrainee(m, traineeId);
       const rows = await m.find(TraineeBadgeEntity, {
         where: { traineeId, claimedAt: IsNull() },
         order: { earnedAt: 'ASC' },
@@ -731,4 +772,11 @@ export class BadgesService {
       all.map((r) => r.id),
     );
   }
+}
+
+/** Holds the trainee's badges lock for the rest of the transaction (evaluating and claiming). */
+async function lockTrainee(m: EntityManager, traineeId: string): Promise<void> {
+  await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+    `badges:${traineeId}`,
+  ]);
 }

@@ -149,9 +149,14 @@ describe('BadgesService (integration)', () => {
       NotificationType.BADGES_EARNED,
       NotificationType.MONTHLY_CHALLENGE_STARTED,
     ]);
-    expect(
-      notes.find((n) => n.type === NotificationType.BADGES_EARNED)!.params,
-    ).toEqual({ count: earned.length });
+    const grouped = notes.find(
+      (n) => n.type === NotificationType.BADGES_EARNED,
+    )!;
+    expect(grouped.params).toEqual({
+      count: earned.length,
+      badgeIds: expect.arrayContaining(earned.map((e) => e.id)),
+    });
+    expect(grouped.params['badgeIds']).toHaveLength(earned.length);
     expect(
       notes.find((n) => n.type === NotificationType.MONTHLY_CHALLENGE_STARTED)!
         .params,
@@ -210,7 +215,8 @@ describe('BadgesService (integration)', () => {
       NotificationType.BADGE_EARNED,
       NotificationType.BADGES_EARNED,
     ]);
-    expect(earnedNotes[2].params).toEqual({ count: 2 });
+    expect(earnedNotes[2].params).toMatchObject({ count: 2 });
+    expect(earnedNotes[2].params['badgeIds']).toHaveLength(2);
     expect(earnedNotes[0].params).toMatchObject({
       kind: BadgeKind.ACHIEVEMENT,
       name: 'The Grind',
@@ -407,5 +413,73 @@ describe('BadgesService (integration)', () => {
       .getRepository(BadgeEntity)
       .findOneByOrFail({ kind: BadgeKind.MONTHLY, year: 2027, month: 3 });
     expect(march.targetCeiling).toBe(12);
+  });
+
+  it('BDG-39 a badge taken back leaves the "N badges" notification with what is left', async () => {
+    const fx = fixtures();
+    await setUp(fx);
+    const w = await world(fx);
+    freezeTime('2026-11-01T10:00:00Z');
+    const first = await fx.attend(
+      w.trainee.id,
+      w.coach.id,
+      w.gym.id,
+      '2026-11-02T17:00:00.000Z',
+    );
+    await trainDays(fx, w, '2026-11', 9, 10); // Nov 10–18: 10 in all
+    freezeTime('2027-01-01T08:00:00Z');
+    await badges(fx).runDaily(new Date());
+    const grouped = async () =>
+      fx.ds.getRepository(NotificationEntity).findOne({
+        where: {
+          accountId: w.account.id,
+          type: NotificationType.BADGES_EARNED,
+        },
+      });
+    const before = (await grouped())!;
+    const count = before.params['count'] as number;
+    expect(count).toBeGreaterThan(2);
+
+    // The 10th training goes: The Grind's level 2 (10 trainings) is taken back.
+    await fx.attendance.remove(first.attendance.id);
+    const after = (await grouped())!;
+    expect(after.id).toBe(before.id);
+    expect(after.params['count']).toBe(count - 1);
+    expect(after.params['badgeIds']).toHaveLength(count - 1);
+    const left = await earnedOf(fx, w.trainee.id);
+    expect(after.params['badgeIds']).toEqual(
+      expect.arrayContaining(left.map((e) => e.id)),
+    );
+  });
+
+  it('BDG-40 a claim waits while the trainee’s badges are being worked out', async () => {
+    const fx = fixtures();
+    await setUp(fx);
+    const w = await world(fx);
+    freezeTime('2027-01-10T08:00:00Z');
+    await fx.attend(
+      w.trainee.id,
+      w.coach.id,
+      w.gym.id,
+      '2027-01-09T17:00:00.000Z',
+    );
+    const [row] = await earnedOf(fx, w.trainee.id);
+
+    const holder = fx.ds.createQueryRunner();
+    await holder.connect();
+    await holder.startTransaction();
+    await holder.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `badges:${w.trainee.id}`,
+    ]);
+    let claimed = false;
+    const claim = badges(fx)
+      .claim(w.trainee.id, row.id)
+      .then(() => (claimed = true));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(claimed).toBe(false);
+    await holder.commitTransaction();
+    await holder.release();
+    await claim;
+    expect(claimed).toBe(true);
   });
 });
