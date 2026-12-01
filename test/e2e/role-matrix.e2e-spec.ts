@@ -115,6 +115,22 @@ const MATRIX: Row[] = [
   r('GET /notifications/unread-count', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/read-all', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/:id/read', ALLOW, ALLOW, ALLOW),
+  // Badges: a trainee's own; staff read a trainee's.
+  r('GET /badges/me', GUARD, GUARD, ALLOW),
+  r('POST /badges/me/claim-all', GUARD, GUARD, ALLOW),
+  r('POST /badges/me/:id/claim', GUARD, GUARD, ALLOW),
+  r('GET /badges/trainees/:traineeId', ALLOW, ALLOW, GUARD),
+  // The admin's: achievements, months' rules and artwork.
+  r('GET /badges', ALLOW, GUARD, GUARD),
+  r('POST /badges/achievements', ALLOW, GUARD, GUARD),
+  r('PATCH /badges/achievements/:id', ALLOW, GUARD, GUARD),
+  r('DELETE /badges/achievements/:id', ALLOW, GUARD, GUARD),
+  r('PATCH /badges/months/:id', ALLOW, GUARD, GUARD),
+  r('PATCH /badges/years/:id', ALLOW, GUARD, GUARD),
+  r('PUT /badges/:id/image', ALLOW, GUARD, GUARD),
+  r('DELETE /badges/:id/image', ALLOW, GUARD, GUARD),
+  r('PUT /badges/:id/levels/:level/image', ALLOW, GUARD, GUARD),
+  r('DELETE /badges/:id/levels/:level/image', ALLOW, GUARD, GUARD),
 
   // First-login setup: trainees and trainers, always their own (already set up here: 409).
   r('GET /account-setup', GUARD, ALLOW, ALLOW),

@@ -659,6 +659,22 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **NT-10** [I] P1. The daily job backfills pending items (drafts whose period is over, waiting accounts) once, also for admins added later, without repeating read ones; it deletes notifications older than 6 months.
 - [x] **NT-11** [I+E] P0. The reader's own only: newest first in pages with `total` and `unread`; mark one read (404 for someone else's, 400 for a bad id), mark all read.
 
+## 20. Badges (new feature, tests written with it)
+- [x] **Module done** (pure: `badges/monthly-target.spec.ts`, `badges/badge-calendar.spec.ts`, `badges/badge-rules.spec.ts`; services: `badges/badges.service.int-spec.ts`; HTTP: `test/e2e/badges.e2e-spec.ts` and the role matrix)
+- [x] **BDG-01..06** [U] P0. A month's target: the usual trainings a month (the middle of the last 3 months with any, the lower middle of two, 0 with none) plus the step, between the floor and the ceiling (4, 2, 10 by default); floor = ceiling gives one target for all.
+- [x] **BDG-07..09, 21** [U] P1. The launch day (2027-01-01 Sofia unless `BADGES_LAUNCH_DAY`), gym-local months, the daily job at 00:10 Sofia; the challenges kept ready: the launch year before the launch, the rest of the year, and from December the whole next year.
+- [x] **BDG-10..13** [U] P0. Bookings kept (attendance at a booked training's gym and start, each once), weeks in a row (Monday to Sunday Sofia; milestones when each length was first reached; the run still going counts last week), a month's trainings.
+- [x] **BDG-14..20** [U] P0. `evaluateBadges`: each level at the training that reached it (history included), a month at the training that reached its target, monthly wins counting a month won in the same run; unclaimed badges go or move with the data, claimed ones and inactive badges' stay.
+- [x] **BDG-30..38** [I] P0. Nothing before the launch day (December creates January's challenge); the launch run earns the history's badges with their dates in one `BADGES_EARNED` plus `MONTHLY_CHALLENGE_STARTED` with the target, and repeats nothing; saving attendance earns (one `BADGE_EARNED`, several `BADGES_EARNED`); deleting attendance takes back an unclaimed badge and its notification, never a claimed one; claim one / all (404 for someone else's), notifications read once nothing is left; bookings kept against real schedule rows; the share of active trainees; the starter set added once; the months are created a year at a time (all twelve of the launch year in December, the next year from December), each with the latest month's rule.
+- [x] **BDG-50..51** [E] P0. `GET /badges/me` (with this month's target set on the way), claim and claim-all over HTTP (404 someone else's, 400 a bad id); staff read a trainee's (404 unknown), trainees can't, staff have no `/me`.
+- [x] **BDG-39..40** [I] P1. A badge taken back leaves the "N badges" notification with the count and ids of what is left (Codex review); a claim waits while the trainee's badges are being worked out (the shared lock; removing it fails the test).
+- [x] **BDG-22..27** [U] P0. The months' goals (`monthly-goals.ts`): a month's weeks (Monday–Sunday, Thursday in the month, summer time included); each goal's target (personal from trainings or kept bookings; the fewest trainings; the weeks less those off); trainings and kept bookings earned at the one that reached the target; a booked share judged after the month, at its last training (a walk-in can lose it); steady weeks earned at the week that made the target; days left and whether a month can still be won.
+- [x] **BDG-28** [U] P2. The starter achievements (`badge-library.ts`): each has all eight levels, one per material from chalk to diamond, with thresholds going up.
+- [x] **BDG-41..46** [I] P0. Booked and came counts only kept bookings; Book ahead is won once the month is over; Steady weeks at the qualifying week; the Grand Slam is won with every active month at the last of them (any month alone breaks it), and a missed month puts it out of reach with its months' states; the last-week reminder comes once from 7 days left while the month can be won, with the Grand Slam's name while it is in reach (naming it always breaks it), never when it can't be won or is won.
+- [x] **BDG-64..65** [I] P1. A month's goal: switching fills its defaults, numbers can be set, floor above ceiling only refused for a personal goal, fixed once the month started (409); the Grand Slam listed with its months, renamed, switched off, given its artwork.
+- [x] **BDG-60..63** [I] P1. The admin's: an achievement created last with levels in order (thresholds must go up); levels changed in place, an earned level can't be dropped nor an earned achievement deleted, an unused one can; a month's rule changes only before it starts, floor above ceiling refused, a started month can be switched off; artwork as transparent WebPs 256/512 for a month and a level, replaced pictures removed with their files, shown on the trainee's overview (a level's own, else none), wrong targets 400/404.
+- [x] **BDG-52** [E] P1. The admin sets a month's goal (an unknown goal or a share over 100: 400) and renames the Grand Slam (trainers 403); creates (DTO: trimmed name; unknown field, unknown material or measure, no levels 400), lists, changes a month's rule, deactivates and deletes; trainers get 403.
+
 ---
 
 ## Out of scope
@@ -745,6 +761,9 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | DELETE | `/accounts/:id/permanent` | ✅ | 🔒 | 🔒 |
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
+| GET / POST | `/badges/me`, `/badges/me/claim-all`, `/badges/me/:id/claim` | 🔒 | 🔒 | ✅ (own) |
+| GET | `/badges/trainees/:traineeId` | ✅ | ✅ | 🔒 |
+| GET / POST / PATCH / DELETE / PUT | `/badges`, `/badges/achievements`, `/badges/achievements/:id`, `/badges/months/:id`, `/badges/years/:id`, `/badges/:id/image`, `/badges/:id/levels/:level/image` | ✅ | 🔒 | 🔒 |
 | GET | `/plans`, `/plans/:id` | ✅ | ✅ | ✅ |
 | POST / PATCH / DELETE | `/plans`, `/plans/:id` | ✅ | ✅ | 🔒 |
 | GET | `/trainers`, `/trainers/:id` | ✅ | ✅ | ✅ (no class roles) |

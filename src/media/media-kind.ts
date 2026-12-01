@@ -27,6 +27,8 @@ export enum MediaKind {
    * kept so its owner can change the crop later. Private: only its owner gets it, from the API.
    */
   PROFILE_PHOTO_ORIGINAL = 'PROFILE_PHOTO_ORIGINAL',
+  /** A badge's artwork (a month's challenge, an achievement's level): public WebPs. */
+  BADGE_IMAGE = 'BADGE_IMAGE',
 }
 
 export type MediaArea = 'public' | 'private';
@@ -45,6 +47,7 @@ export const MEDIA_KINDS: Record<MediaKind, MediaKindSettings> = {
     area: 'private',
     folder: 'profile-photo-originals',
   },
+  [MediaKind.BADGE_IMAGE]: { area: 'public', folder: 'badge-images' },
 };
 
 /** The folder of one item, e.g. "workout-pdfs/<id>". */

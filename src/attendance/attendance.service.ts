@@ -19,6 +19,7 @@ import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity
 import { TrainingTimeEntity } from '../training-times/training-time.entity';
 import { attendanceOutcome } from '../notifications/notification-content';
 import { NotificationType } from '../notifications/notification-type.enum';
+import { BadgesService } from '../badges/badges.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { buildAttendancePreview } from './attendance-preview';
 import { getLocalDateInterval } from './attendance-range.util';
@@ -50,12 +51,13 @@ export class AttendanceService {
     private readonly resolver: SubscriptionResolverService,
     private readonly photos: ProfilePhotosService,
     private readonly notifications: NotificationsService,
+    private readonly badges: BadgesService,
   ) {}
 
   async create(dto: CreateAttendanceDto) {
     const trainedAt = resolveTrainedAt(dto);
 
-    return this.dataSource.transaction(async (manager) => {
+    const created = await this.dataSource.transaction(async (manager) => {
       await assertAttendanceOpen(manager, trainedAt);
       return this.createOneInTransaction(
         manager,
@@ -65,6 +67,9 @@ export class AttendanceService {
         dto.locationId,
       );
     });
+    // After the save is committed: badges never stand in the way of attendance.
+    await this.badges.refreshTrainees([dto.traineeId]);
+    return created;
   }
 
   async createBatch(dto: CreateAttendanceBatchDto) {
@@ -73,7 +78,7 @@ export class AttendanceService {
 
     await this.validateBatchOrThrow(dto, traineeIds);
 
-    return this.dataSource.transaction(async (manager) => {
+    const saved = await this.dataSource.transaction(async (manager) => {
       await assertAttendanceOpen(manager, trainedAt);
       const results: any[] = [];
 
@@ -95,6 +100,8 @@ export class AttendanceService {
         results,
       };
     });
+    await this.badges.refreshTrainees(traineeIds);
+    return saved;
   }
 
   /**
@@ -775,7 +782,7 @@ export class AttendanceService {
   }
 
   async remove(id: string) {
-    return this.dataSource.transaction(async (manager) => {
+    const traineeId = await this.dataSource.transaction(async (manager) => {
       const attendanceRepo = manager.getRepository(AttendanceEntity);
       const subscriptionRepo = manager.getRepository(SubscriptionEntity);
 
@@ -826,8 +833,11 @@ export class AttendanceService {
       if (creditRestored) {
         await this.resolver.payUnpaidAttendance(attendance.traineeId, manager);
       }
-      return { deleted: true };
+      return attendance.traineeId;
     });
+    // An unclaimed badge it earned goes with it.
+    await this.badges.refreshTrainees([traineeId]);
+    return { deleted: true };
   }
 
   private async createOneInTransaction(
