@@ -245,6 +245,9 @@ export class FeedInteractionsService {
       throw new ForbiddenException('This comment is not yours');
     }
     await this.dataSource.transaction(async (m) => {
+      // First: deleting the comment cascades to its reports, which would leave the admins'
+      // notifications waiting.
+      await resolveReports(m, this.notifications, { commentId });
       if (own) {
         const replies = await m.count(FeedCommentEntity, {
           where: { parentId: commentId },
@@ -265,7 +268,6 @@ export class FeedInteractionsService {
           { removedAt: new Date() },
         );
       }
-      await resolveReports(m, this.notifications, { commentId });
     });
     return { deleted: true };
   }
@@ -554,6 +556,8 @@ export class FeedInteractionsService {
       ...new Set(earlier.filter((c) => !isGone(c)).map((c) => c.accountId)),
     ];
     for (const [recipient, relation] of recipients) {
+      // Never to someone who can no longer see the post: the notification quotes the comment.
+      if (!(await this.canSee(recipient, post.id))) continue;
       await this.notifications.upsertFor(
         m,
         recipient,
@@ -567,6 +571,16 @@ export class FeedInteractionsService {
           excerpt: excerpt(comment.body),
         },
       );
+    }
+  }
+
+  /** Whether the account can see the post now (it may have been hidden or stopped sharing). */
+  private async canSee(accountId: string, postId: string): Promise<boolean> {
+    try {
+      await this.feed.visiblePost(await this.feed.viewer(accountId), postId);
+      return true;
+    } catch {
+      return false;
     }
   }
 

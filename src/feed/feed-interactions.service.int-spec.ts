@@ -431,6 +431,64 @@ describe('FeedInteractionsService (integration)', () => {
     });
   });
 
+  describe('after the post changes (Codex review)', () => {
+    it('FD-30 a comment tells nobody who can no longer see the post', async () => {
+      const fx = fixtures();
+      const { ana, boris, post } = await world(fx);
+      await talk(fx).addComment(boris.id, post.id, { body: 'Welcome!' });
+      // Ana stops sharing her welcome: Boris can't see it any more.
+      await feed(fx).updateSettings(ana.id, { joined: false });
+
+      await talk(fx).addComment(ana.id, post.id, { body: 'A private reply' });
+      expect(await notes(fx, boris.id, NotificationType.FEED_COMMENTS)).toEqual(
+        [],
+      );
+    });
+
+    it('FD-31 deleting a reported comment resolves the admins\u2019 notification', async () => {
+      const fx = fixtures();
+      const { boris, chris, admin, post } = await world(fx);
+      const comment = await talk(fx).addComment(chris.id, post.id, {
+        body: 'Oops',
+      });
+      await talk(fx).reportComment(boris.id, comment.id);
+      await talk(fx).deleteComment(chris.id, comment.id);
+      const [reported] = await notes(
+        fx,
+        admin.id,
+        NotificationType.FEED_REPORTED,
+      );
+      expect(reported.readAt).not.toBeNull();
+    });
+
+    it('FD-32 a reported post deleted with its class resolves the admins\u2019 notification', async () => {
+      const fx = fixtures();
+      const { ana, boris, admin } = await world(fx);
+      const [coach, gym] = await Promise.all([
+        fx.trainer('Coach Petar'),
+        fx.location('Lozenets'),
+      ]);
+      freezeTime('2026-12-02T09:00:00Z');
+      const { attendance } = await fx.attend(
+        ana.profile.id,
+        coach.id,
+        gym.id,
+        CLASS_START,
+      );
+      const card = (await fx.ds.getRepository(FeedPostEntity).find()).find(
+        (p) => p.type === FeedPostType.TRAINING,
+      )!;
+      await talk(fx).reportPost(boris.id, card.id);
+      await fx.attendance.remove(attendance.id);
+      const [reported] = await notes(
+        fx,
+        admin.id,
+        NotificationType.FEED_REPORTED,
+      );
+      expect(reported.readAt).not.toBeNull();
+    });
+  });
+
   describe('members', () => {
     it('FD-28 a member page shows what they share; their own page shows everything; non-members are 404', async () => {
       const fx = fixtures();

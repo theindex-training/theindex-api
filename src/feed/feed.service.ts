@@ -284,12 +284,29 @@ export class FeedService {
       'locationId' | 'trainedAt' | 'trainerId'
     >,
   ): Promise<void> {
-    await m.query(
-      `DELETE FROM feed_posts p WHERE p.type = 'TRAINING'
+    const rows = await m.query<{ id: string }[]>(
+      `SELECT p.id FROM feed_posts p WHERE p.type = 'TRAINING'
        AND p."locationId" = $1 AND p."trainedAt" = $2 AND p."trainerId" = $3
        AND NOT ${classAttendance()}`,
       [attendance.locationId, attendance.trainedAt, attendance.trainerId],
     );
+    await this.deletePosts(
+      m,
+      rows.map((r) => r.id),
+    );
+  }
+
+  /**
+   * Deletes posts with their reactions, comments and reports. The reports' notifications are
+   * resolved first: the rows would cascade away and leave the admins' notifications waiting.
+   */
+  private async deletePosts(m: EntityManager, ids: string[]): Promise<number> {
+    if (!ids.length) return 0;
+    for (const postId of ids) {
+      await resolveReports(m, this.notifications, { postId });
+    }
+    await m.delete(FeedPostEntity, { id: In(ids) });
+    return ids.length;
   }
 
   /** A member joined (their account was connected to a profile, or set up): once per account. */
@@ -410,10 +427,14 @@ export class FeedService {
 
   /** A result was deleted: its record post goes with it. */
   async resultDeleted(m: EntityManager, resultId: string): Promise<void> {
-    await m.delete(FeedPostEntity, {
-      type: FeedPostType.RECORD,
-      subjectId: resultId,
+    const posts = await m.find(FeedPostEntity, {
+      select: { id: true },
+      where: { type: FeedPostType.RECORD, subjectId: resultId },
     });
+    await this.deletePosts(
+      m,
+      posts.map((p) => p.id),
+    );
   }
 
   // ---- reading ----
@@ -563,15 +584,19 @@ export class FeedService {
    * attendance (a trainee profile deleted with its attendance).
    */
   async runDaily(now = new Date()): Promise<{ deleted: number }> {
-    const old = await this.dataSource.query<[unknown[], number] | unknown[]>(
-      `DELETE FROM feed_posts WHERE "postedAt" < $1 RETURNING id`,
-      [retentionCutoff(now)],
-    );
-    const empty = await this.dataSource.query<[unknown[], number] | unknown[]>(
-      `DELETE FROM feed_posts p WHERE p.type = 'TRAINING'
-       AND NOT ${classAttendance()} RETURNING id`,
-    );
-    return { deleted: deletedCount(old) + deletedCount(empty) };
+    return this.dataSource.transaction(async (m) => {
+      const rows = await m.query<{ id: string }[]>(
+        `SELECT p.id FROM feed_posts p WHERE p."postedAt" < $1
+           OR (p.type = 'TRAINING' AND NOT ${classAttendance()})`,
+        [retentionCutoff(now)],
+      );
+      return {
+        deleted: await this.deletePosts(
+          m,
+          rows.map((r) => r.id),
+        ),
+      };
+    });
   }
 
   // ---- internals ----
@@ -1325,10 +1350,4 @@ function parseCursor(text: string): FeedCursor {
   const cursor = decodeCursor(text);
   if (!cursor) throw new BadRequestException(INVALID_CURSOR_MESSAGE);
   return cursor;
-}
-
-/** Rows a `DELETE … RETURNING` removed (pg answers `[rows, count]` through TypeORM). */
-function deletedCount(result: [unknown[], number] | unknown[]): number {
-  if (result.length === 2 && typeof result[1] === 'number') return result[1];
-  return Array.isArray(result[0]) ? result[0].length : result.length;
 }

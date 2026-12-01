@@ -686,6 +686,7 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **FD-23..26** [I] P0. Comments and replies oldest first (a reply to a reply under its top-level comment), the count and newest on the card, 1–500 characters; edit and delete by the author only, a deleted comment with replies as a placeholder, an admin's removal; the notifications to the owner, the author replied to, earlier commenters and a class's coach, and a record's benchmark named.
 - [x] **FD-27** [I] P0. Reports on a post and a comment, once each (409 for one's own), every admin told, admins' report counts; removal and dismissal resolve them, reported again after a dismissal it waits again.
 - [x] **FD-28..29** [I] P1. A member's page (what they share; everything on their own; 404 for an admin without a profile) and their posts in the feed (their classes only while they share their trainings).
+- [x] **FD-30..32** [I] P0 (Codex review on PR #89). A comment tells nobody who can no longer see the post (it quotes the comment); deleting a reported comment, or a reported post with its class, resolves the admins' notification (the rows cascade away otherwise). Each test failed before its fix.
 - [x] **FD-E2** [E] P0. Over HTTP: a reaction (an unknown type 400), a comment and a reply, an empty comment 400, a report seen by the admin and dismissed, a member's page and posts.
 - [x] **FD-E1** [E] P0. Over HTTP: a class reaches the feed, sharing names the trainee, unknown setting fields 400, a trainee can't remove a post, an admin can.
 
