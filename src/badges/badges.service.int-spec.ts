@@ -453,12 +453,13 @@ describe('BadgesService (integration)', () => {
     const count = before.params['count'] as number;
     expect(count).toBeGreaterThan(2);
 
-    // The 10th training goes: The Grind's level 2 (10 trainings) is taken back.
+    // The Monday Nov 2 training goes: The Grind's level 2 (10 trainings) and Unbroken's level 2
+    // (3 weeks in a row: Nov 2–8, 9–15, 16–22) are taken back.
     await fx.attendance.remove(first.attendance.id);
     const after = (await grouped())!;
     expect(after.id).toBe(before.id);
-    expect(after.params['count']).toBe(count - 1);
-    expect(after.params['badgeIds']).toHaveLength(count - 1);
+    expect(after.params['count']).toBe(count - 2);
+    expect(after.params['badgeIds']).toHaveLength(count - 2);
     const left = await earnedOf(fx, w.trainee.id);
     expect(after.params['badgeIds']).toEqual(
       expect.arrayContaining(left.map((e) => e.id)),

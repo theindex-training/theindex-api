@@ -11,7 +11,8 @@ const { CHALK, ROPE, RUBBER, IRON, BRONZE, SILVER, GOLD, DIAMOND } =
 
 /**
  * The achievements an empty catalogue starts with (`BadgesService.seedLibrary`). Staff change the
- * names and levels later; these only make sure there is something to chase on day one.
+ * names and levels later; these only make sure there is something to chase on day one. Each has
+ * all eight levels, one per material from chalk to diamond.
  */
 export const STARTER_ACHIEVEMENTS: StarterAchievement[] = [
   {
@@ -33,11 +34,13 @@ export const STARTER_ACHIEVEMENTS: StarterAchievement[] = [
     measure: AchievementMeasure.WEEK_STREAK,
     levels: [
       [2, CHALK],
+      [3, ROPE],
       [4, RUBBER],
       [8, IRON],
       [13, BRONZE],
       [26, SILVER],
       [52, GOLD],
+      [104, DIAMOND],
     ],
   },
   {
@@ -51,6 +54,7 @@ export const STARTER_ACHIEVEMENTS: StarterAchievement[] = [
       [60, BRONZE],
       [100, SILVER],
       [200, GOLD],
+      [500, DIAMOND],
     ],
   },
   {
@@ -58,10 +62,13 @@ export const STARTER_ACHIEVEMENTS: StarterAchievement[] = [
     measure: AchievementMeasure.MONTHLY_WINS,
     levels: [
       [1, CHALK],
+      [2, ROPE],
       [3, RUBBER],
+      [4, IRON],
       [6, BRONZE],
       [9, SILVER],
       [12, GOLD],
+      [24, DIAMOND],
     ],
   },
 ];
