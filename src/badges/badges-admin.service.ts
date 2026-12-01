@@ -19,7 +19,15 @@ import {
   CreateAchievementDto,
   UpdateAchievementDto,
   UpdateMonthDto,
+  UpdateYearDto,
 } from './dto/badge-admin.dto';
+import {
+  GOAL_DEFAULTS,
+  goalRule,
+  MonthlyGoal,
+  MonthlyGoalRule,
+  weeksOfMonth,
+} from './monthly-goals';
 
 export interface AdminLevelView {
   level: number;
@@ -44,6 +52,13 @@ export interface AdminMonthView {
   id: string;
   year: number;
   month: number;
+  goal: MonthlyGoal;
+  /** BOOKED_SHARE: the share to book; STEADY_WEEKS: trainings a week and weeks that may be missed. */
+  targetPercent: number;
+  weeklyTrainings: number;
+  weeksOff: number;
+  /** The month's weeks (Thursday in the month), for the STEADY_WEEKS target. */
+  weeks: number;
   targetFloor: number;
   targetStep: number;
   targetCeiling: number;
@@ -56,9 +71,22 @@ export interface AdminMonthView {
   earnedCount: number;
 }
 
+/** A year's Grand Slam as the admin manages it. */
+export interface AdminYearView {
+  id: string;
+  year: number;
+  name: string;
+  isActive: boolean;
+  imageUrl: string | null;
+  /** The year's active months (all must be won). */
+  months: number;
+  earnedCount: number;
+}
+
 export interface BadgeCatalogue {
   achievements: AdminAchievementView[];
   months: AdminMonthView[];
+  years: AdminYearView[];
 }
 
 /**
@@ -75,7 +103,7 @@ export class BadgesAdminService {
 
   async catalogue(now = new Date()): Promise<BadgeCatalogue> {
     const m = this.dataSource.manager;
-    const [achievements, months] = await Promise.all([
+    const [achievements, months, years] = await Promise.all([
       m.find(BadgeEntity, {
         where: { kind: BadgeKind.ACHIEVEMENT },
         relations: { levels: true },
@@ -85,10 +113,15 @@ export class BadgesAdminService {
         where: { kind: BadgeKind.MONTHLY },
         order: { year: 'DESC', month: 'DESC' },
       }),
+      m.find(BadgeEntity, {
+        where: { kind: BadgeKind.YEARLY },
+        order: { year: 'DESC' },
+      }),
     ]);
     return {
       achievements: await this.achievementViews(m, achievements),
       months: await this.monthViews(m, months, now),
+      years: await this.yearViews(m, years, months),
     };
   }
 
@@ -203,8 +236,10 @@ export class BadgesAdminService {
   }
 
   /**
-   * A month's challenge: whether it runs, and its target rule, which can change only before the
-   * month starts (409 after: the targets are set). The floor can't be above the ceiling (400).
+   * A month's challenge: whether it runs, and its goal and rule, which can change only before the
+   * month starts (409 after: the targets are set). Switching the goal fills the numbers it uses
+   * with their defaults where they aren't sent. For a personal goal the floor can't be above the
+   * ceiling (400).
    */
   async updateMonth(id: string, dto: UpdateMonthDto, now = new Date()) {
     await this.dataSource.transaction(async (m) => {
@@ -213,31 +248,65 @@ export class BadgesAdminService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!badge) throw new NotFoundException('Badge not found');
-      const ruleChange =
-        (dto.targetFloor !== undefined &&
-          dto.targetFloor !== badge.targetFloor) ||
-        (dto.targetStep !== undefined && dto.targetStep !== badge.targetStep) ||
-        (dto.targetCeiling !== undefined &&
-          dto.targetCeiling !== badge.targetCeiling);
+      const before = goalRule(badge);
+      const goal = dto.goal ?? before.goal;
+      const switching = goal !== before.goal;
+      const after: MonthlyGoalRule = {
+        goal,
+        floor:
+          dto.targetFloor ??
+          (switching && goal === MonthlyGoal.BOOKED_SHARE
+            ? GOAL_DEFAULTS.bookedShareMinimum
+            : before.floor),
+        step: dto.targetStep ?? before.step,
+        ceiling: dto.targetCeiling ?? before.ceiling,
+        percent:
+          dto.targetPercent ??
+          (switching ? GOAL_DEFAULTS.percent : before.percent),
+        weeklyTrainings:
+          dto.weeklyTrainings ??
+          (switching ? GOAL_DEFAULTS.weeklyTrainings : before.weeklyTrainings),
+        weeksOff:
+          dto.weeksOff ??
+          (switching ? GOAL_DEFAULTS.weeksOff : before.weeksOff),
+      };
+      const ruleChange = (Object.keys(after) as (keyof MonthlyGoalRule)[]).some(
+        (k) => after[k] !== before[k],
+      );
       if (ruleChange && started(badge, now)) {
         throw new ConflictException(
           'This month has started and its targets are set, so its rule can no longer change',
         );
       }
-      const floor = dto.targetFloor ?? badge.targetFloor!;
-      const ceiling = dto.targetCeiling ?? badge.targetCeiling!;
-      if (floor > ceiling) {
+      const personal =
+        goal === MonthlyGoal.TRAININGS || goal === MonthlyGoal.BOOKINGS_KEPT;
+      if (personal && after.floor > after.ceiling) {
         throw new BadRequestException(
           'The lowest target can’t be above the highest',
         );
       }
-      badge.targetFloor = floor;
-      badge.targetCeiling = ceiling;
-      badge.targetStep = dto.targetStep ?? badge.targetStep;
+      badge.goal = after.goal;
+      badge.targetFloor = after.floor;
+      badge.targetStep = after.step;
+      badge.targetCeiling = after.ceiling;
+      badge.targetPercent = after.percent;
+      badge.weeklyTrainings = after.weeklyTrainings;
+      badge.weeksOff = after.weeksOff;
       if (dto.isActive !== undefined) badge.isActive = dto.isActive;
       await m.save(badge);
     });
     return this.month(id, now);
+  }
+
+  /** A year's Grand Slam: its name and whether it runs. */
+  async updateYear(id: string, dto: UpdateYearDto) {
+    const repo = this.dataSource.getRepository(BadgeEntity);
+    const badge = await repo.findOne({ where: { id, kind: BadgeKind.YEARLY } });
+    if (!badge) throw new NotFoundException('Badge not found');
+    if (dto.name !== undefined) badge.name = dto.name;
+    if (dto.isActive !== undefined) badge.isActive = dto.isActive;
+    await repo.save(badge);
+    return this.year(id);
   }
 
   /** Sets the artwork of a badge (a month, an achievement) or of an achievement's level. */
@@ -259,9 +328,18 @@ export class BadgesAdminService {
       throw error;
     }
     if (previous) await this.media.removeItems([previous]);
-    return target.badge.kind === BadgeKind.MONTHLY
-      ? this.month(id)
-      : this.achievement(id);
+    return this.badgeView(target.badge);
+  }
+
+  private badgeView(badge: BadgeEntity) {
+    switch (badge.kind) {
+      case BadgeKind.MONTHLY:
+        return this.month(badge.id);
+      case BadgeKind.YEARLY:
+        return this.year(badge.id);
+      default:
+        return this.achievement(badge.id);
+    }
   }
 
   /** Removes the artwork (the front then draws the badge). */
@@ -274,9 +352,7 @@ export class BadgesAdminService {
         .update({ id: target.row.id }, { imageMediaId: null });
       await this.media.removeItems([previous]);
     }
-    return target.badge.kind === BadgeKind.MONTHLY
-      ? this.month(id)
-      : this.achievement(id);
+    return this.badgeView(target.badge);
   }
 
   // ---- helpers ----
@@ -325,6 +401,43 @@ export class BadgesAdminService {
     });
     if (!badge) throw new NotFoundException('Badge not found');
     return (await this.monthViews(m, [badge], now))[0];
+  }
+
+  private async year(id: string): Promise<AdminYearView> {
+    const m = this.dataSource.manager;
+    const badge = await m.findOne(BadgeEntity, {
+      where: { id, kind: BadgeKind.YEARLY },
+    });
+    if (!badge) throw new NotFoundException('Badge not found');
+    const months = await m.find(BadgeEntity, {
+      where: { kind: BadgeKind.MONTHLY, year: badge.year! },
+    });
+    return (await this.yearViews(m, [badge], months))[0];
+  }
+
+  private async yearViews(
+    m: EntityManager,
+    years: BadgeEntity[],
+    months: BadgeEntity[],
+  ): Promise<AdminYearView[]> {
+    const [counts, images] = await Promise.all([
+      this.earnedCounts(
+        m,
+        years.map((y) => y.id),
+      ),
+      this.media.badgeImageUrls(years.map((y) => y.imageMediaId)),
+    ]);
+    return years.map((y) => ({
+      id: y.id,
+      year: y.year!,
+      name: y.name ?? `Grand Slam ${y.year}`,
+      isActive: y.isActive,
+      imageUrl: y.imageMediaId
+        ? (images.get(y.imageMediaId)?.url ?? null)
+        : null,
+      months: months.filter((mo) => mo.year === y.year && mo.isActive).length,
+      earnedCount: counts.get(`${y.id}|1`) ?? 0,
+    }));
   }
 
   private async earnedCounts(
@@ -409,6 +522,11 @@ export class BadgesAdminService {
       id: b.id,
       year: b.year!,
       month: b.month!,
+      goal: goalRule(b).goal,
+      targetPercent: goalRule(b).percent,
+      weeklyTrainings: goalRule(b).weeklyTrainings,
+      weeksOff: goalRule(b).weeksOff,
+      weeks: weeksOfMonth({ year: b.year!, month: b.month! }).length,
       targetFloor: b.targetFloor!,
       targetStep: b.targetStep!,
       targetCeiling: b.targetCeiling!,

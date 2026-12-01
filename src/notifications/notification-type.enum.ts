@@ -30,6 +30,11 @@ export enum NotificationType {
   BADGES_EARNED = 'BADGES_EARNED',
   /** TRAINEE: a month's challenge started, with their target (subject: the target's row). */
   MONTHLY_CHALLENGE_STARTED = 'MONTHLY_CHALLENGE_STARTED',
+  /**
+   * TRAINEE: the month's last week, once, while its challenge can still be won: what is left, and
+   * the year's Grand Slam when winning it keeps that in reach (subject: the target's row).
+   */
+  MONTHLY_CHALLENGE_LAST_WEEK = 'MONTHLY_CHALLENGE_LAST_WEEK',
 }
 
 /** The types about earned badges, read once the badges are claimed and removed with them. */

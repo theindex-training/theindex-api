@@ -25,6 +25,7 @@ import {
   CreateAchievementDto,
   UpdateAchievementDto,
   UpdateMonthDto,
+  UpdateYearDto,
 } from './dto/badge-admin.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -151,6 +152,15 @@ export class BadgesController {
     @Body() dto: UpdateMonthDto,
   ) {
     return this.admin.updateMonth(id, dto);
+  }
+
+  @Patch('years/:id')
+  @Roles(AccountRole.ADMIN)
+  updateYear(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateYearDto,
+  ) {
+    return this.admin.updateYear(id, dto);
   }
 
   @Put(':id/image')

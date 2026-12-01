@@ -234,6 +234,37 @@ describe('Badges (e2e)', () => {
       .set('Authorization', `Bearer ${admin}`)
       .send({ targetCeiling: 12 })
       .expect(200);
+    const goal = await c
+      .http()
+      .patch(`/api/badges/months/${next.id}`)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ goal: 'STEADY_WEEKS', weeklyTrainings: 2 })
+      .expect(200);
+    expect(goal.body).toMatchObject({ goal: 'STEADY_WEEKS', weeksOff: 1 });
+    // An unknown goal, a share over 100: 400.
+    for (const bad of [{ goal: 'BENCHMARK' }, { targetPercent: 101 }]) {
+      await c
+        .http()
+        .patch(`/api/badges/months/${next.id}`)
+        .set('Authorization', `Bearer ${admin}`)
+        .send(bad)
+        .expect(400);
+    }
+    const years = (catalogue.body as { years: { id: string; name: string }[] })
+      .years;
+    const renamed = await c
+      .http()
+      .patch(`/api/badges/years/${years[0].id}`)
+      .set('Authorization', `Bearer ${admin}`)
+      .send({ name: ' Grand Slam ' })
+      .expect(200);
+    expect(renamed.body).toMatchObject({ name: 'Grand Slam' });
+    await c
+      .http()
+      .patch(`/api/badges/years/${years[0].id}`)
+      .set('Authorization', `Bearer ${coach}`)
+      .send({ isActive: false })
+      .expect(403);
     await c
       .http()
       .patch(`/api/badges/achievements/${body.id}`)

@@ -162,7 +162,14 @@ describe('BadgesService (integration)', () => {
     expect(
       notes.find((n) => n.type === NotificationType.MONTHLY_CHALLENGE_STARTED)!
         .params,
-    ).toEqual({ year: 2027, month: 1, target: 7 });
+    ).toEqual({
+      year: 2027,
+      month: 1,
+      target: 7,
+      goal: 'TRAININGS',
+      percent: null,
+      weeklyTrainings: null,
+    });
 
     // Running again changes nothing.
     await badges(fx).runDaily(new Date());

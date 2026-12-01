@@ -26,6 +26,7 @@ import {
   ActivityTraining,
   BadgeEvaluationInput,
   evaluateBadges,
+  keptBookings,
   measureMilestones,
   trainingsInMonth,
   weekStreak,
@@ -38,10 +39,18 @@ import {
 } from './badge.entity';
 import { STARTER_ACHIEVEMENTS } from './badge-library';
 import {
-  BASELINE_MONTHS,
-  DEFAULT_TARGET_RULE,
-  monthlyTarget,
-} from './monthly-target';
+  daysLeftInMonth,
+  GoalActivity,
+  goalProgress,
+  goalRule,
+  goalTarget,
+  MonthlyGoal,
+  stillWinnable,
+} from './monthly-goals';
+import { BASELINE_MONTHS, DEFAULT_TARGET_RULE } from './monthly-target';
+
+/** The days before a month's end from which the last-week reminder comes. */
+export const LAST_WEEK_DAYS = 7;
 
 /** An earned badge as the trainee's page shows it. */
 export interface EarnedView {
@@ -57,13 +66,49 @@ export interface MonthlyChallengeView {
   month: number;
   /** When the month ends (exclusive). */
   endsAt: Date;
+  /** What the month asks for (`monthly-goals.ts`). */
+  goal: MonthlyGoal;
+  /** The trainee's target: trainings, kept bookings, the fewest trainings (BOOKED_SHARE) or weeks. */
   target: number;
-  /** Their usual trainings a month when the target was set. */
+  /** Their usual month when the target was set (trainings, or kept bookings); 0 for other goals. */
   baseline: number;
-  /** Trainings with attendance saved in the month so far. */
+  /** What counts toward the target so far: trainings, kept bookings (also BOOKED_SHARE) or weeks. */
   count: number;
+  /** All trainings of the month, and those that kept a booking. */
+  trainings: number;
+  kept: number;
+  /** BOOKED_SHARE: the share booked so far (0–100, null without trainings) and the one to reach. */
+  share: number | null;
+  percent: number | null;
+  /** STEADY_WEEKS: the trainings that make a week count, and the month's weeks. */
+  weeklyTrainings: number | null;
+  weeks: number | null;
   earned: EarnedView | null;
   /** The month's artwork (512 px wide), null without one (the front draws it). */
+  imageUrl: string | null;
+}
+
+/** Where a month stands in a year's Grand Slam. */
+export type GrandSlamMonthState =
+  'WON' | 'CURRENT' | 'MISSED' | 'UPCOMING' | 'OFF';
+
+/** A year's Grand Slam for one trainee: every active month of the year won. */
+export interface GrandSlamView {
+  badgeId: string;
+  year: number;
+  name: string;
+  /** WON, ON_TRACK (nothing missed yet) or OUT_OF_REACH (a month was missed). */
+  status: 'WON' | 'ON_TRACK' | 'OUT_OF_REACH';
+  /** Months won, and the months that count (the year's active challenges). */
+  won: number;
+  total: number;
+  months: {
+    month: number;
+    state: GrandSlamMonthState;
+    imageUrl: string | null;
+  }[];
+  earned: EarnedView | null;
+  earnedByPercent: number;
   imageUrl: string | null;
 }
 
@@ -103,6 +148,8 @@ export interface BadgesOverview {
   /** Every month the trainee had a target for, newest first (this month included). */
   months: MonthlyChallengeView[];
   achievements: AchievementView[];
+  /** This year's Grand Slam (once it exists), then earlier years' that were won, newest first. */
+  grandSlams: GrandSlamView[];
 }
 
 /** A badge just claimed, enough for the front to show it. */
@@ -177,8 +224,8 @@ export class BadgesService {
   /**
    * Makes sure the challenges of `challengeMonths` exist: the rest of this year (never before the
    * launch month), and from December the whole next year, so staff can upload a year's artwork at
-   * once. A new one takes the rule of the latest month, else the default. Returns how many were
-   * created.
+   * once. A new one takes the goal and rule of the latest month, else the default. Each year also
+   * gets its Grand Slam ("Grand Slam 2027"). Returns how many months were created.
    */
   async ensureChallenges(now = new Date()): Promise<number> {
     const months = challengeMonths(this.launchDay, now);
@@ -196,14 +243,33 @@ export class BadgesService {
           kind: BadgeKind.MONTHLY,
           year: ym.year,
           month: ym.month,
+          goal: latest?.goal ?? MonthlyGoal.TRAININGS,
           targetFloor: latest?.targetFloor ?? DEFAULT_TARGET_RULE.floor,
           targetStep: latest?.targetStep ?? DEFAULT_TARGET_RULE.step,
           targetCeiling: latest?.targetCeiling ?? DEFAULT_TARGET_RULE.ceiling,
+          targetPercent: latest?.targetPercent ?? null,
+          weeklyTrainings: latest?.weeklyTrainings ?? null,
+          weeksOff: latest?.weeksOff ?? null,
           isActive: true,
         })
         .orIgnore()
         .execute();
       if (Array.isArray(result.raw) && result.raw.length) created += 1;
+    }
+    // Each year's Grand Slam comes with its months.
+    for (const year of new Set(months.map((ym) => ym.year))) {
+      await this.dataSource
+        .createQueryBuilder()
+        .insert()
+        .into(BadgeEntity)
+        .values({
+          kind: BadgeKind.YEARLY,
+          year,
+          name: `Grand Slam ${year}`,
+          isActive: true,
+        })
+        .orIgnore()
+        .execute();
     }
     return created;
   }
@@ -246,8 +312,12 @@ export class BadgesService {
       if (!trainee) return { earned: 0 };
 
       const activity = await this.activity(m, traineeId);
+      const goalActivity: GoalActivity = {
+        trainedAt: activity.trainings.map((t) => t.trainedAt),
+        kept: keptBookings(activity.trainings, activity.bookings),
+      };
       if (trainee.isActive) {
-        await this.ensureTarget(m, traineeId, activity.trainings, now);
+        await this.ensureTarget(m, traineeId, goalActivity, now);
       }
       const input = await this.evaluationInput(m, traineeId, activity, now);
       const changes = evaluateBadges(input);
@@ -285,6 +355,9 @@ export class BadgesService {
         );
       }
       await this.notifyEarned(m, traineeId, inserted);
+      if (trainee.isActive) {
+        await this.remindLastWeek(m, traineeId, goalActivity, now);
+      }
       return { earned: inserted.length };
     });
   }
@@ -361,6 +434,7 @@ export class BadgesService {
         material: level?.material ?? null,
         threshold: level?.threshold ?? null,
         measure: badge.measure,
+        goal: badge.kind === BadgeKind.MONTHLY ? goalRule(badge).goal : null,
       },
     );
   }
@@ -400,12 +474,13 @@ export class BadgesService {
 
   /**
    * Sets the trainee's target for this month's challenge when it has none (the daily job on the
-   * month's first day, or the first change after it) from the last complete months, and tells them.
+   * month's first day, or the first change after it), by the month's goal (`goalTarget`: from the
+   * last complete months for a personal goal), and tells them.
    */
   private async ensureTarget(
     m: EntityManager,
     traineeId: string,
-    trainings: ActivityTraining[],
+    activity: GoalActivity,
     now: Date,
   ): Promise<void> {
     const ym = monthOf(now);
@@ -423,15 +498,15 @@ export class BadgesService {
     });
     if (has) return;
 
-    const trainedAt = trainings.map((t) => t.trainedAt);
-    const counts = Array.from(
-      { length: BASELINE_MONTHS },
-      (_, i) => trainingsInMonth(trainedAt, addMonths(ym, -(i + 1))).length,
+    const before = Array.from({ length: BASELINE_MONTHS }, (_, i) =>
+      addMonths(ym, -(i + 1)),
     );
-    const { baseline, target } = monthlyTarget(counts, {
-      floor: challenge.targetFloor ?? DEFAULT_TARGET_RULE.floor,
-      step: challenge.targetStep ?? DEFAULT_TARGET_RULE.step,
-      ceiling: challenge.targetCeiling ?? DEFAULT_TARGET_RULE.ceiling,
+    const rule = goalRule(challenge);
+    const { baseline, target } = goalTarget(rule, ym, {
+      trainings: before.map(
+        (b) => trainingsInMonth(activity.trainedAt, b).length,
+      ),
+      kept: before.map((b) => trainingsInMonth(activity.kept, b).length),
     });
     const row = await m.save(
       m.create(MonthlyBadgeTargetEntity, {
@@ -446,8 +521,97 @@ export class BadgesService {
       traineeId,
       NotificationType.MONTHLY_CHALLENGE_STARTED,
       row.id,
-      { year: ym.year, month: ym.month, target },
+      {
+        year: ym.year,
+        month: ym.month,
+        target,
+        goal: rule.goal,
+        percent: rule.goal === MonthlyGoal.BOOKED_SHARE ? rule.percent : null,
+        weeklyTrainings:
+          rule.goal === MonthlyGoal.STEADY_WEEKS ? rule.weeklyTrainings : null,
+      },
     );
+  }
+
+  /**
+   * In the month's last `LAST_WEEK_DAYS` days, once, while this month's challenge can still be won:
+   * what is left, and whether winning it keeps this year's Grand Slam in reach (every earlier
+   * active month of the year won).
+   */
+  private async remindLastWeek(
+    m: EntityManager,
+    traineeId: string,
+    activity: GoalActivity,
+    now: Date,
+  ): Promise<void> {
+    const ym = monthOf(now);
+    const daysLeft = daysLeftInMonth(ym, now);
+    if (!daysLeft || daysLeft > LAST_WEEK_DAYS) return;
+    const target = await m
+      .getRepository(MonthlyBadgeTargetEntity)
+      .createQueryBuilder('t')
+      .innerJoinAndSelect('t.badge', 'b')
+      .where('t.traineeId = :traineeId', { traineeId })
+      .andWhere('b.kind = :kind AND b.year = :year AND b.month = :month', {
+        kind: BadgeKind.MONTHLY,
+        year: ym.year,
+        month: ym.month,
+      })
+      .andWhere('b.isActive = true')
+      .getOne();
+    if (!target) return;
+    const rule = goalRule(target.badge!);
+    const progress = goalProgress(rule, target.target, ym, activity, now);
+    if (!stillWinnable(rule, progress, ym, activity, now)) return;
+
+    const grandSlam = await this.grandSlamInReach(m, traineeId, ym);
+    await this.notifications.notifyTrainee(
+      m,
+      traineeId,
+      NotificationType.MONTHLY_CHALLENGE_LAST_WEEK,
+      target.id,
+      {
+        year: ym.year,
+        month: ym.month,
+        goal: rule.goal,
+        target: target.target,
+        count: progress.count,
+        trainings: progress.trainings,
+        share: progress.share,
+        percent: rule.goal === MonthlyGoal.BOOKED_SHARE ? rule.percent : null,
+        weeklyTrainings:
+          rule.goal === MonthlyGoal.STEADY_WEEKS ? rule.weeklyTrainings : null,
+        daysLeft,
+        grandSlam,
+      },
+    );
+  }
+
+  /** The year's Grand Slam name when every active month before `ym` was won, else null. */
+  private async grandSlamInReach(
+    m: EntityManager,
+    traineeId: string,
+    ym: YearMonth,
+  ): Promise<string | null> {
+    const yearly = await m.findOne(BadgeEntity, {
+      where: { kind: BadgeKind.YEARLY, year: ym.year, isActive: true },
+    });
+    if (!yearly) return null;
+    const earlier = await m
+      .getRepository(BadgeEntity)
+      .createQueryBuilder('b')
+      .where('b.kind = :kind AND b.year = :year AND b.month < :month', {
+        kind: BadgeKind.MONTHLY,
+        year: ym.year,
+        month: ym.month,
+      })
+      .andWhere('b.isActive = true')
+      .getMany();
+    if (!earlier.length) return yearly.name;
+    const won = await m.count(TraineeBadgeEntity, {
+      where: { traineeId, badgeId: In(earlier.map((b) => b.id)) },
+    });
+    return won === earlier.length ? yearly.name : null;
   }
 
   private async activity(
@@ -488,7 +652,7 @@ export class BadgesService {
     activity: { trainings: ActivityTraining[]; bookings: ActivityBooking[] },
     now: Date,
   ): Promise<BadgeEvaluationInput> {
-    const [targets, achievements, existing] = await Promise.all([
+    const [targets, achievements, years, existing] = await Promise.all([
       m.find(MonthlyBadgeTargetEntity, {
         where: { traineeId },
         relations: { badge: true },
@@ -497,8 +661,19 @@ export class BadgesService {
         where: { kind: BadgeKind.ACHIEVEMENT },
         relations: { levels: true },
       }),
+      m.find(BadgeEntity, { where: { kind: BadgeKind.YEARLY } }),
       m.find(TraineeBadgeEntity, { where: { traineeId } }),
     ]);
+    const yearMonths = years.length
+      ? await m.find(BadgeEntity, {
+          select: { id: true, year: true },
+          where: {
+            kind: BadgeKind.MONTHLY,
+            isActive: true,
+            year: In(years.map((y) => y.year!)),
+          },
+        })
+      : [];
     return {
       now,
       ...activity,
@@ -508,6 +683,15 @@ export class BadgesService {
         month: t.badge!.month!,
         target: t.target,
         isActive: t.badge!.isActive,
+        rule: goalRule(t.badge!),
+      })),
+      yearly: years.map((y) => ({
+        badgeId: y.id,
+        year: y.year!,
+        isActive: y.isActive,
+        monthBadgeIds: yearMonths
+          .filter((mo) => mo.year === y.year)
+          .map((mo) => mo.id),
       })),
       achievements: achievements
         .filter((a) => a.measure)
@@ -554,7 +738,11 @@ export class BadgesService {
     if (!trainee) throw new NotFoundException('Trainee not found');
 
     const activity = await this.activity(m, traineeId);
-    const [targets, achievements, earnedRows, rarity, activeTrainees] =
+    const goalActivity: GoalActivity = {
+      trainedAt: activity.trainings.map((t) => t.trainedAt),
+      kept: keptBookings(activity.trainings, activity.bookings),
+    };
+    const [targets, achievements, earnedRows, rarity, activeTrainees, years] =
       await Promise.all([
         m.find(MonthlyBadgeTargetEntity, {
           where: { traineeId },
@@ -568,13 +756,28 @@ export class BadgesService {
         m.find(TraineeBadgeEntity, { where: { traineeId } }),
         this.rarity(m),
         m.count(TraineeProfileEntity, { where: { isActive: true } }),
+        m.find(BadgeEntity, {
+          where: { kind: BadgeKind.YEARLY },
+          order: { year: 'DESC' },
+        }),
       ]);
+    const yearMonths = years.length
+      ? await m.find(BadgeEntity, {
+          where: {
+            kind: BadgeKind.MONTHLY,
+            year: In(years.map((y) => y.year!)),
+          },
+          order: { month: 'ASC' },
+        })
+      : [];
 
     const earned = new Map(
       earnedRows.map((r) => [`${r.badgeId}|${r.level}`, r]),
     );
     const images = await this.media.badgeImageUrls([
       ...targets.map((t) => t.badge?.imageMediaId),
+      ...years.map((y) => y.imageMediaId),
+      ...yearMonths.map((mo) => mo.imageMediaId),
       ...achievements.flatMap((a) => [
         a.imageMediaId,
         ...(a.levels ?? []).map((l) => l.imageMediaId),
@@ -591,14 +794,26 @@ export class BadgesService {
       .map((t): MonthlyChallengeView => {
         const ym: YearMonth = { year: t.badge!.year!, month: t.badge!.month! };
         const row = earned.get(`${t.badgeId}|1`);
+        const rule = goalRule(t.badge!);
+        const progress = goalProgress(rule, t.target, ym, goalActivity, now);
         return {
           badgeId: t.badgeId,
           year: ym.year,
           month: ym.month,
           endsAt: monthBounds(ym).to,
+          goal: rule.goal,
           target: t.target,
           baseline: t.baseline,
-          count: trainingsInMonth(trainedAt, ym).length,
+          count: progress.count,
+          trainings: progress.trainings,
+          kept: progress.kept,
+          share: progress.share,
+          percent: rule.goal === MonthlyGoal.BOOKED_SHARE ? rule.percent : null,
+          weeklyTrainings:
+            rule.goal === MonthlyGoal.STEADY_WEEKS
+              ? rule.weeklyTrainings
+              : null,
+          weeks: progress.weeks,
           earned: row ? view(row) : null,
           imageUrl: imageUrl(t.badge?.imageMediaId),
         };
@@ -663,6 +878,60 @@ export class BadgesService {
       month: months.find((mo) => compareMonths(mo, current) === 0) ?? null,
       months,
       achievements: achievementViews,
+      grandSlams: years
+        .filter(
+          (y) =>
+            earned.has(`${y.id}|1`) || (y.year === current.year && y.isActive),
+        )
+        .map((y) =>
+          this.grandSlamView(
+            y,
+            yearMonths.filter((mo) => mo.year === y.year),
+            earned,
+            imageUrl,
+            percent(y.id, 1),
+            current,
+          ),
+        )
+        .filter((g) => g.earned || g.total > 0),
+    };
+  }
+
+  /** A year's Grand Slam for the trainee: its months' states, how many are won, where it stands. */
+  private grandSlamView(
+    yearly: BadgeEntity,
+    months: BadgeEntity[],
+    earned: Map<string, TraineeBadgeEntity>,
+    imageUrl: (...ids: (string | null | undefined)[]) => string | null,
+    earnedByPercent: number,
+    current: YearMonth,
+  ): GrandSlamView {
+    const states = months.map((mo) => {
+      const ym = { year: mo.year!, month: mo.month! };
+      let state: GrandSlamMonthState;
+      if (!mo.isActive) state = 'OFF';
+      else if (earned.has(`${mo.id}|1`)) state = 'WON';
+      else if (compareMonths(ym, current) < 0) state = 'MISSED';
+      else if (compareMonths(ym, current) === 0) state = 'CURRENT';
+      else state = 'UPCOMING';
+      return { month: mo.month!, state, imageUrl: imageUrl(mo.imageMediaId) };
+    });
+    const row = earned.get(`${yearly.id}|1`);
+    return {
+      badgeId: yearly.id,
+      year: yearly.year!,
+      name: yearly.name ?? `Grand Slam ${yearly.year}`,
+      status: row
+        ? 'WON'
+        : states.some((st) => st.state === 'MISSED')
+          ? 'OUT_OF_REACH'
+          : 'ON_TRACK',
+      won: states.filter((st) => st.state === 'WON').length,
+      total: states.filter((st) => st.state !== 'OFF').length,
+      months: states,
+      earned: row ? view(row) : null,
+      earnedByPercent,
+      imageUrl: imageUrl(yearly.imageMediaId),
     };
   }
 

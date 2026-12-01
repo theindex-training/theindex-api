@@ -4,10 +4,12 @@
  * - `MONTHLY`: a month's challenge (one per month, from the launch month on). Each trainee gets a
  *   personal target on the month's first day (`monthly-target.ts`); reaching it earns the badge.
  * - `ACHIEVEMENT`: a lasting goal in levels ("100 trainings"), each level a material.
+ * - `YEARLY`: a year's Grand Slam, earned by winning every monthly challenge of the year.
  */
 export enum BadgeKind {
   MONTHLY = 'MONTHLY',
   ACHIEVEMENT = 'ACHIEVEMENT',
+  YEARLY = 'YEARLY',
 }
 
 /** What an achievement counts (`badge-rules.ts` works each one out from the trainee's data). */

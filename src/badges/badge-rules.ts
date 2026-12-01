@@ -1,6 +1,7 @@
 import { toGymLocalDate } from '../attendance/attendance-timezone.util';
 import { AchievementMeasure } from './badge-enums';
 import { monthBounds, YearMonth } from './badge-calendar';
+import { goalProgress, MonthlyGoalRule } from './monthly-goals';
 
 /** A training of the trainee's (an attendance row). */
 export interface ActivityTraining {
@@ -19,6 +20,16 @@ export interface ChallengeInput extends YearMonth {
   badgeId: string;
   target: number;
   isActive: boolean;
+  rule: MonthlyGoalRule;
+}
+
+/** A year's Grand Slam: earned with every active monthly challenge of the year. */
+export interface YearlyInput {
+  badgeId: string;
+  year: number;
+  isActive: boolean;
+  /** The year's active monthly challenges (all of them, whether the trainee had a target or not). */
+  monthBadgeIds: string[];
 }
 
 export interface AchievementInput {
@@ -49,6 +60,7 @@ export interface BadgeEvaluationInput {
   bookings: ActivityBooking[];
   challenges: ChallengeInput[];
   achievements: AchievementInput[];
+  yearly: YearlyInput[];
   existing: EarnedRow[];
 }
 
@@ -207,18 +219,21 @@ function reconcile(
 }
 
 /**
- * Everything a trainee has earned, against what they have: the months whose target they reached
- * (at the training that reached it), then each achievement level reached (at the milestone that
- * reached it; monthly wins count the months as they stand after the first step).
+ * Everything a trainee has earned, against what they have: the months whose goal they reached
+ * (`goalProgress`), then each achievement level reached (at the milestone that reached it;
+ * monthly wins count the months as they stand after the first step), then each year's Grand Slam.
  */
 export function evaluateBadges(input: BadgeEvaluationInput): BadgeChanges {
-  const trainedAt = input.trainings.map((t) => t.trainedAt);
+  const activity = {
+    trainedAt: input.trainings.map((t) => t.trainedAt),
+    kept: keptBookings(input.trainings, input.bookings),
+  };
   const monthIds = new Set(input.challenges.map((c) => c.badgeId));
 
   const monthQualified: QualifiedBadge[] = [];
   for (const c of input.challenges) {
     if (!c.isActive) continue;
-    const at = reachedAt(trainingsInMonth(trainedAt, c), c.target);
+    const at = goalProgress(c.rule, c.target, c, activity, input.now).earnedAt;
     if (at) monthQualified.push({ badgeId: c.badgeId, level: 1, earnedAt: at });
   }
   const months = reconcile(
@@ -226,10 +241,11 @@ export function evaluateBadges(input: BadgeEvaluationInput): BadgeChanges {
     monthQualified,
     new Set(input.challenges.filter((c) => c.isActive).map((c) => c.badgeId)),
   );
-  const monthlyWins = [
-    ...months.kept.map((r) => r.earnedAt),
-    ...months.insert.map((q) => q.earnedAt),
-  ];
+  const monthsWon = new Map<string, Date>([
+    ...months.kept.map((r): [string, Date] => [r.badgeId, r.earnedAt]),
+    ...months.insert.map((q): [string, Date] => [q.badgeId, q.earnedAt]),
+  ]);
+  const monthlyWins = [...monthsWon.values()];
 
   const achievementQualified: QualifiedBadge[] = [];
   for (const a of input.achievements) {
@@ -253,9 +269,26 @@ export function evaluateBadges(input: BadgeEvaluationInput): BadgeChanges {
     new Set(input.achievements.filter((a) => a.isActive).map((a) => a.badgeId)),
   );
 
+  // A year's Grand Slam: every active month of the year won, at the last of them.
+  const yearlyQualified: QualifiedBadge[] = [];
+  for (const y of input.yearly) {
+    if (!y.isActive || !y.monthBadgeIds.length) continue;
+    const wins = y.monthBadgeIds.map((id) => monthsWon.get(id));
+    if (wins.every((w): w is Date => !!w)) {
+      const last = wins.reduce((a, b) => (b.getTime() > a.getTime() ? b : a));
+      yearlyQualified.push({ badgeId: y.badgeId, level: 1, earnedAt: last });
+    }
+  }
+  const yearlyIds = new Set(input.yearly.map((y) => y.badgeId));
+  const yearly = reconcile(
+    input.existing.filter((r) => yearlyIds.has(r.badgeId)),
+    yearlyQualified,
+    new Set(input.yearly.filter((y) => y.isActive).map((y) => y.badgeId)),
+  );
+
   return {
-    insert: [...months.insert, ...achievements.insert],
-    update: [...months.update, ...achievements.update],
-    remove: [...months.remove, ...achievements.remove],
+    insert: [...months.insert, ...achievements.insert, ...yearly.insert],
+    update: [...months.update, ...achievements.update, ...yearly.update],
+    remove: [...months.remove, ...achievements.remove, ...yearly.remove],
   };
 }

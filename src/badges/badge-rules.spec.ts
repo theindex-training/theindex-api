@@ -1,4 +1,5 @@
 import { AchievementMeasure } from './badge-enums';
+import { goalRule } from './monthly-goals';
 import {
   BadgeEvaluationInput,
   evaluateBadges,
@@ -25,8 +26,20 @@ const input = (
   bookings: [],
   challenges: [],
   achievements: [],
+  yearly: [],
   existing: [],
   ...over,
+});
+
+/** The default rule: trainings, floor 4, step 2, ceiling 10. */
+const TRAININGS = goalRule({
+  goal: null,
+  targetFloor: null,
+  targetStep: null,
+  targetCeiling: null,
+  targetPercent: null,
+  weeklyTrainings: null,
+  weeksOff: null,
 });
 
 const grind = {
@@ -118,8 +131,22 @@ describe('evaluateBadges', () => {
       input({
         trainings: [...daily('2026-12', 9), ...daily('2027-01', 5)],
         challenges: [
-          { badgeId: 'jan', year: 2027, month: 1, target: 5, isActive: true },
-          { badgeId: 'feb', year: 2027, month: 2, target: 4, isActive: true },
+          {
+            badgeId: 'jan',
+            year: 2027,
+            month: 1,
+            target: 5,
+            isActive: true,
+            rule: TRAININGS,
+          },
+          {
+            badgeId: 'feb',
+            year: 2027,
+            month: 2,
+            target: 4,
+            isActive: true,
+            rule: TRAININGS,
+          },
         ],
       }),
     );
@@ -142,7 +169,14 @@ describe('evaluateBadges', () => {
       input({
         trainings: daily('2027-01', 6),
         challenges: [
-          { badgeId: 'jan', year: 2027, month: 1, target: 6, isActive: true },
+          {
+            badgeId: 'jan',
+            year: 2027,
+            month: 1,
+            target: 6,
+            isActive: true,
+            rule: TRAININGS,
+          },
         ],
         achievements: [hunter],
         existing: [

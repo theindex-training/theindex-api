@@ -16,6 +16,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { AchievementMeasure, BadgeMaterial } from '../badge-enums';
+import { MonthlyGoal } from '../monthly-goals';
 
 export const BADGE_NAME_MAX_LENGTH = 60;
 export const BADGE_LEVELS_MAX = 12;
@@ -111,8 +112,40 @@ export class CreateAchievementDto {
   levels!: BadgeLevelDto[];
 }
 
-/** A month's challenge: its target rule (only before the month starts) and whether it runs. */
+/**
+ * A month's challenge: its goal and rule (only before the month starts) and whether it runs.
+ * Switching the goal fills the numbers it uses with their defaults where they aren't sent.
+ */
 export class UpdateMonthDto {
+  @ApiPropertyOptional({ enum: MonthlyGoal })
+  @IsOptional()
+  @IsEnum(MonthlyGoal)
+  goal?: MonthlyGoal;
+
+  /** BOOKED_SHARE: the share of trainings to book first. */
+  @ApiPropertyOptional({ minimum: 1, maximum: 100 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  targetPercent?: number;
+
+  /** STEADY_WEEKS: the trainings that make a week count. */
+  @ApiPropertyOptional({ minimum: 1, maximum: 7 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(7)
+  weeklyTrainings?: number;
+
+  /** STEADY_WEEKS: the weeks that may be missed. */
+  @ApiPropertyOptional({ minimum: 0, maximum: 4 })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(4)
+  weeksOff?: number;
+
   @ApiPropertyOptional({ minimum: 1, maximum: TARGET_MAX })
   @IsOptional()
   @IsInt()
@@ -133,6 +166,25 @@ export class UpdateMonthDto {
   @Min(1)
   @Max(TARGET_MAX)
   targetCeiling?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+/** A year's Grand Slam: its name and whether it runs. */
+export class UpdateYearDto {
+  @ApiPropertyOptional({
+    maxLength: BADGE_NAME_MAX_LENGTH,
+    example: 'Grand Slam 2027',
+  })
+  @IsOptional()
+  @trim
+  @IsString()
+  @MinLength(1)
+  @MaxLength(BADGE_NAME_MAX_LENGTH)
+  name?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -20,6 +20,7 @@ import {
   BadgesAdminService,
 } from './badges-admin.service';
 import { BadgesService } from './badges.service';
+import { MonthlyGoal } from './monthly-goals';
 
 const PUBLIC_URL = 'https://media.example.test';
 
@@ -293,5 +294,104 @@ describe('BadgesAdminService (integration)', () => {
         kind: BadgeKind.MONTHLY,
       }),
     ).toBe(12);
+  });
+
+  it('BDG-64 a month’s goal: switching fills its defaults, numbers can be set, all fixed once it starts', async () => {
+    const fx = fixtures();
+    freezeTime('2027-01-15T08:00:00Z');
+    await badges(fx).ensureChallenges(new Date());
+    const { months } = await admin(fx).catalogue(new Date());
+    const january = months.find((m) => m.month === 1)!;
+    const march = months.find((m) => m.month === 3)!;
+    expect(march).toMatchObject({
+      goal: MonthlyGoal.TRAININGS,
+      weeks: 4,
+      targetPercent: 80,
+      weeklyTrainings: 2,
+      weeksOff: 1,
+    });
+
+    const share = await admin(fx).updateMonth(
+      march.id,
+      { goal: MonthlyGoal.BOOKED_SHARE },
+      new Date(),
+    );
+    expect(share).toMatchObject({
+      goal: MonthlyGoal.BOOKED_SHARE,
+      targetPercent: 80,
+      targetFloor: 4,
+    });
+    const steady = await admin(fx).updateMonth(
+      march.id,
+      { goal: MonthlyGoal.STEADY_WEEKS, weeklyTrainings: 3, weeksOff: 0 },
+      new Date(),
+    );
+    expect(steady).toMatchObject({
+      goal: MonthlyGoal.STEADY_WEEKS,
+      weeklyTrainings: 3,
+      weeksOff: 0,
+    });
+    // A floor above the ceiling only matters for a personal goal.
+    await admin(fx).updateMonth(
+      march.id,
+      { targetFloor: 20, targetCeiling: 10 },
+      new Date(),
+    );
+    expect(
+      await rejectionOf(
+        admin(fx).updateMonth(
+          march.id,
+          { goal: MonthlyGoal.BOOKINGS_KEPT },
+          new Date(),
+        ),
+      ),
+    ).toBeInstanceOf(BadRequestException);
+
+    expect(
+      await rejectionOf(
+        admin(fx).updateMonth(
+          january.id,
+          { goal: MonthlyGoal.BOOKINGS_KEPT },
+          new Date(),
+        ),
+      ),
+    ).toBeInstanceOf(ConflictException);
+  });
+
+  it('BDG-65 the year’s Grand Slam: listed with its months, renamed, switched off, given its artwork', async () => {
+    const fx = fixtures();
+    freezeTime('2027-01-15T08:00:00Z');
+    await badges(fx).ensureChallenges(new Date());
+    const { years } = await admin(fx).catalogue(new Date());
+    expect(years).toEqual([
+      expect.objectContaining({
+        year: 2027,
+        name: 'Grand Slam 2027',
+        isActive: true,
+        months: 12,
+        earnedCount: 0,
+        imageUrl: null,
+      }),
+    ]);
+    const renamed = await admin(fx).updateYear(years[0].id, {
+      name: 'The Perfect Year',
+      isActive: false,
+    });
+    expect(renamed).toMatchObject({
+      name: 'The Perfect Year',
+      isActive: false,
+    });
+    const withArt = await admin(fx).setImage(
+      years[0].id,
+      null,
+      await png(),
+      null,
+    );
+    expect(withArt.imageUrl).toMatch(/badge-images\/.+\/w512\.webp$/);
+    expect(
+      await rejectionOf(
+        admin(fx).updateYear('00000000-0000-4000-8000-000000000000', {}),
+      ),
+    ).toBeInstanceOf(NotFoundException);
   });
 });

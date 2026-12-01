@@ -126,6 +126,7 @@ const MATRIX: Row[] = [
   r('PATCH /badges/achievements/:id', ALLOW, GUARD, GUARD),
   r('DELETE /badges/achievements/:id', ALLOW, GUARD, GUARD),
   r('PATCH /badges/months/:id', ALLOW, GUARD, GUARD),
+  r('PATCH /badges/years/:id', ALLOW, GUARD, GUARD),
   r('PUT /badges/:id/image', ALLOW, GUARD, GUARD),
   r('DELETE /badges/:id/image', ALLOW, GUARD, GUARD),
   r('PUT /badges/:id/levels/:level/image', ALLOW, GUARD, GUARD),

@@ -12,16 +12,21 @@ import {
 import { MediaEntity } from '../media/media.entity';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
+import { MonthlyGoal } from './monthly-goals';
 
 /**
- * A badge trainees can earn: a month's challenge (`MONTHLY`, with the rule of its personal
- * targets) or an achievement (`ACHIEVEMENT`, with its levels). Inactive badges earn nothing new;
- * what was earned stays.
+ * A badge trainees can earn: a month's challenge (`MONTHLY`, with its goal and the rule of its
+ * targets), an achievement (`ACHIEVEMENT`, with its levels) or a year's Grand Slam (`YEARLY`).
+ * Inactive badges earn nothing new; what was earned stays.
  */
 @Entity('badges')
 @Index('UQ_badges_month', ['year', 'month'], {
   unique: true,
   where: `"kind" = 'MONTHLY'`,
+})
+@Index('UQ_badges_year', ['year'], {
+  unique: true,
+  where: `"kind" = 'YEARLY'`,
 })
 export class BadgeEntity {
   @PrimaryGeneratedColumn('uuid')
@@ -30,7 +35,10 @@ export class BadgeEntity {
   @Column({ type: 'varchar', length: 20 })
   kind!: BadgeKind;
 
-  /** An achievement's name (English only); null for a month, which the front names by its date. */
+  /**
+   * An achievement's or a year's name (English only, e.g. "Grand Slam 2027"); null for a month,
+   * which the front names by its date.
+   */
   @Column({ type: 'varchar', length: 60, nullable: true })
   name!: string | null;
 
@@ -38,14 +46,33 @@ export class BadgeEntity {
   @Column({ type: 'varchar', length: 30, nullable: true })
   measure!: AchievementMeasure | null;
 
-  /** A month's year and month (1–12); null for an achievement. */
+  /** A month's year and month (1–12), a year's year; null for an achievement. */
   @Column({ type: 'smallint', nullable: true })
   year!: number | null;
 
   @Column({ type: 'smallint', nullable: true })
   month!: number | null;
 
-  /** A month's target rule (`monthly-target.ts`): at least `targetFloor` ... */
+  /** A month's goal (`monthly-goals.ts`); null for other kinds, and TRAININGS when unset. */
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  goal!: MonthlyGoal | null;
+
+  /** BOOKED_SHARE: the share of trainings to book first, 1–100. */
+  @Column({ type: 'smallint', nullable: true })
+  targetPercent!: number | null;
+
+  /** STEADY_WEEKS: the trainings that make a week count. */
+  @Column({ type: 'smallint', nullable: true })
+  weeklyTrainings!: number | null;
+
+  /** STEADY_WEEKS: the weeks that may be missed. */
+  @Column({ type: 'smallint', nullable: true })
+  weeksOff!: number | null;
+
+  /**
+   * A month's target rule (`monthly-target.ts`): at least `targetFloor` (BOOKED_SHARE: the
+   * fewest trainings) ...
+   */
   @Column({ type: 'smallint', nullable: true })
   targetFloor!: number | null;
 
