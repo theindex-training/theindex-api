@@ -127,6 +127,25 @@ const MATRIX: Row[] = [
   r('POST /feed/posts/:id/hide', ALLOW, ALLOW, ALLOW),
   r('POST /feed/posts/:id/show', ALLOW, ALLOW, ALLOW),
   r('DELETE /feed/posts/:id', ALLOW, GUARD, GUARD),
+  // Reactions, comments and reports: members only (the seeded admin has no profile); everyone
+  // reads them; only admins dismiss reports.
+  r('PUT /feed/posts/:id/reaction', NOT_A_MEMBER, ALLOW, ALLOW, {
+    type: 'LIKE',
+  }),
+  r('DELETE /feed/posts/:id/reaction', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('GET /feed/posts/:id/reactions', ALLOW, ALLOW, ALLOW),
+  r('GET /feed/posts/:id/comments', ALLOW, ALLOW, ALLOW),
+  r('POST /feed/posts/:id/comments', NOT_A_MEMBER, ALLOW, ALLOW, {
+    body: 'Hi',
+  }),
+  r('PATCH /feed/comments/:id', ALLOW, ALLOW, ALLOW, { body: 'Hi' }),
+  r('DELETE /feed/comments/:id', ALLOW, ALLOW, ALLOW),
+  r('POST /feed/posts/:id/report', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('POST /feed/comments/:id/report', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('POST /feed/reports/dismiss', ALLOW, GUARD, GUARD, {
+    postId: RANDOM_RESULT_ID,
+  }),
+  r('GET /members/:accountId', ALLOW, ALLOW, ALLOW),
   // Badges: a trainee's own; staff read a trainee's.
   r('GET /badges/me', GUARD, GUARD, ALLOW),
   r('POST /badges/me/claim-all', GUARD, GUARD, ALLOW),

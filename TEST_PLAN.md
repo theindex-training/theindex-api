@@ -681,6 +681,12 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **FD-01..06** [I] P0. A class with attendance gets one card per coach, shown once its training time is over (the week slot's, with its workout's title) or at once when saved later; everyone sees it, naming only the attendees who share and the viewer, counting the rest (accounts or not); deleting its last attendance deletes it; an attendee takes themselves off it and back.
 - [x] **FD-07..10** [I] P0. Connecting an account posts its welcome (others see it once shared); claimed badges make one post, joined within 30 minutes; each personal best is a post that stays when beaten, a lesser result posts nothing, an edit keeps the post without the PR claim, deleting the result deletes it.
 - [x] **FD-11..15** [I] P0. Sharing is opt-in (making it default to on fails FD-02/FD-12); trainers get only their switches; an admin without a profile reads and can't save settings; turning sharing off hides past posts; Mine lists one's own (hidden ones too) and the classes trained in or coached; cursor paging, the new-posts count and a bad cursor (400); an admin's removal; the daily job deletes old posts and cards left without attendance.
+- [x] **FD-U10..U13** [U] P0. Reaction summaries (counts, total, the top three with ties in the picker's order, mine), comment text (trimmed, line breaks kept, 1–500) and excerpts, the thread (one level of replies, gone comments only while they have replies), and who a comment tells (reply, owner or coach, earlier commenters; never the commenter).
+- [x] **FD-20..22** [I] P0. Reacting and changing it, who reacted, the summary on the post; the post's member hears once per post, unread again for a new reaction (their own leaves it read: removing that check fails FD-21), a reaction taken back updates it and the last one deletes it; members only (403), on posts they can see (404).
+- [x] **FD-23..26** [I] P0. Comments and replies oldest first (a reply to a reply under its top-level comment), the count and newest on the card, 1–500 characters; edit and delete by the author only, a deleted comment with replies as a placeholder, an admin's removal; the notifications to the owner, the author replied to, earlier commenters and a class's coach, and a record's benchmark named.
+- [x] **FD-27** [I] P0. Reports on a post and a comment, once each (409 for one's own), every admin told, admins' report counts; removal and dismissal resolve them, reported again after a dismissal it waits again.
+- [x] **FD-28..29** [I] P1. A member's page (what they share; everything on their own; 404 for an admin without a profile) and their posts in the feed (their classes only while they share their trainings).
+- [x] **FD-E2** [E] P0. Over HTTP: a reaction (an unknown type 400), a comment and a reply, an empty comment 400, a report seen by the admin and dismissed, a member's page and posts.
 - [x] **FD-E1** [E] P0. Over HTTP: a class reaches the feed, sharing names the trainee, unknown setting fields 400, a trainee can't remove a post, an admin can.
 
 ---
@@ -771,6 +777,9 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / PUT / POST | `/feed`, `/feed/new-count`, `/feed/settings`, `/feed/posts/:id`, `/feed/posts/:id/hide`, `/feed/posts/:id/show` | ✅ (own view; `PUT /feed/settings` 403 without a profile) | ✅ (own view) | ✅ (own view) |
 | DELETE | `/feed/posts/:id` | ✅ | 🔒 | 🔒 |
+| PUT / DELETE / POST | `/feed/posts/:id/reaction`, `/feed/posts/:id/comments` (POST), `/feed/posts/:id/report`, `/feed/comments/:id/report` | 🔒 (403 without a profile) | ✅ (own) | ✅ (own) |
+| GET / PATCH / DELETE | `/feed/posts/:id/reactions`, `/feed/posts/:id/comments`, `/feed/comments/:id` (the author's own; admins remove anyone's), `/members/:accountId` | ✅ | ✅ | ✅ |
+| POST | `/feed/reports/dismiss` | ✅ | 🔒 | 🔒 |
 | GET / POST | `/badges/me`, `/badges/me/claim-all`, `/badges/me/:id/claim` | 🔒 | 🔒 | ✅ (own) |
 | GET | `/badges/trainees/:traineeId` | ✅ | ✅ | 🔒 |
 | GET / POST / PATCH / DELETE / PUT | `/badges`, `/badges/achievements`, `/badges/achievements/:id`, `/badges/months/:id`, `/badges/years/:id`, `/badges/:id/image`, `/badges/:id/levels/:level/image` | ✅ | 🔒 | 🔒 |

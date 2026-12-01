@@ -6,6 +6,7 @@ import {
   HttpCode,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -17,7 +18,14 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { AccountRole } from '../common/enums/account-role.enum';
+import {
+  CreateCommentDto,
+  DismissReportsDto,
+  ReactDto,
+  UpdateCommentDto,
+} from './dto/feed-interactions.dto';
 import { UpdateFeedSettingsDto } from './dto/feed-settings.dto';
+import { FeedInteractionsService } from './feed-interactions.service';
 import { FeedNewCountQueryDto, FeedQueryDto } from './dto/feed.query.dto';
 import { FeedService } from './feed.service';
 
@@ -30,7 +38,10 @@ type AuthenticatedRequest = { user: { sub: string } };
 @Roles(AccountRole.ADMIN, AccountRole.TRAINER, AccountRole.TRAINEE)
 @Controller('feed')
 export class FeedController {
-  constructor(private readonly service: FeedService) {}
+  constructor(
+    private readonly service: FeedService,
+    private readonly interactions: FeedInteractionsService,
+  ) {}
 
   /** `{ posts, nextCursor }`, newest first. */
   @Get()
@@ -92,5 +103,99 @@ export class FeedController {
   @Roles(AccountRole.ADMIN)
   remove(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.service.remove(id);
+  }
+
+  // ---- reactions ----
+
+  /** Gives or changes the member's reaction: the post's reaction summary. */
+  @Put('posts/:id/reaction')
+  react(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: ReactDto,
+  ) {
+    return this.interactions.react(req.user.sub, id, dto.type);
+  }
+
+  @Delete('posts/:id/reaction')
+  unreact(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.interactions.unreact(req.user.sub, id);
+  }
+
+  /** Who reacted, newest first. */
+  @Get('posts/:id/reactions')
+  reactions(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.interactions.reactions(req.user.sub, id);
+  }
+
+  // ---- comments ----
+
+  @Get('posts/:id/comments')
+  comments(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.interactions.comments(req.user.sub, id);
+  }
+
+  @Post('posts/:id/comments')
+  addComment(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: CreateCommentDto,
+  ) {
+    return this.interactions.addComment(req.user.sub, id, dto);
+  }
+
+  @Patch('comments/:id')
+  editComment(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateCommentDto,
+  ) {
+    return this.interactions.editComment(req.user.sub, id, dto.body);
+  }
+
+  /** The author deletes their comment; an admin removes anyone's. */
+  @Delete('comments/:id')
+  deleteComment(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.interactions.deleteComment(req.user.sub, id);
+  }
+
+  // ---- reports ----
+
+  @Post('posts/:id/report')
+  @HttpCode(200)
+  reportPost(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.interactions.reportPost(req.user.sub, id);
+  }
+
+  @Post('comments/:id/report')
+  @HttpCode(200)
+  reportComment(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.interactions.reportComment(req.user.sub, id);
+  }
+
+  /** An admin leaves a reported post or comment as it is. */
+  @Post('reports/dismiss')
+  @HttpCode(200)
+  @Roles(AccountRole.ADMIN)
+  dismissReports(@Body() dto: DismissReportsDto) {
+    return this.interactions.dismissReports(dto);
   }
 }

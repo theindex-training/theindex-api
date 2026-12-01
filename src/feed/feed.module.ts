@@ -28,15 +28,23 @@ import {
 import { FeedCronService } from './feed-cron.service';
 import { FeedController } from './feed.controller';
 import {
+  FeedCommentEntity,
   FeedPostEntity,
   FeedPostExclusionEntity,
+  FeedReactionEntity,
+  FeedReportEntity,
   FeedSettingsEntity,
 } from './feed.entity';
+import { FeedInteractionsService } from './feed-interactions.service';
 import { FeedService } from './feed.service';
+import { MembersController } from './members.controller';
+import { MembersService } from './members.service';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 /**
- * The members' feed. Its producers are called by attendance, accounts, badges and benchmark
- * results inside their transactions, so this module imports none of them.
+ * The members' feed, its reactions, comments and reports, and members' pages. Its producers are
+ * called by attendance, accounts, badges and benchmark results inside their transactions, so this
+ * module imports none of them.
  */
 @Module({
   imports: [
@@ -44,6 +52,9 @@ import { FeedService } from './feed.service';
       FeedPostEntity,
       FeedSettingsEntity,
       FeedPostExclusionEntity,
+      FeedReactionEntity,
+      FeedCommentEntity,
+      FeedReportEntity,
       // What posts are read from (their tables exist wherever the feed is used, tests included).
       AccountEntity,
       AttendanceEntity,
@@ -63,9 +74,15 @@ import { FeedService } from './feed.service';
     ]),
     ProfilePhotosModule,
     MediaModule,
+    NotificationsModule,
   ],
-  controllers: [FeedController],
-  providers: [FeedService, FeedCronService],
+  controllers: [FeedController, MembersController],
+  providers: [
+    FeedService,
+    FeedInteractionsService,
+    MembersService,
+    FeedCronService,
+  ],
   exports: [FeedService],
 })
 export class FeedModule {}

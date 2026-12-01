@@ -5,6 +5,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -22,6 +23,14 @@ export class FeedQueryDto {
   @IsOptional()
   @IsIn(['everyone', 'mine'])
   tab?: 'everyone' | 'mine';
+
+  @ApiPropertyOptional({
+    description:
+      "A member's account: their posts as the viewer sees them (their profile page); overrides `tab`.",
+  })
+  @IsOptional()
+  @IsUUID()
+  member?: string;
 
   @ApiPropertyOptional({
     description: "The previous page's `nextCursor`: the posts after it.",

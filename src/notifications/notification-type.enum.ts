@@ -35,6 +35,23 @@ export enum NotificationType {
    * the year's Grand Slam when winning it keeps that in reach (subject: the target's row).
    */
   MONTHLY_CHALLENGE_LAST_WEEK = 'MONTHLY_CHALLENGE_LAST_WEEK',
+  /**
+   * A member: others reacted to their feed post (subject: the post). One per post, updated (and
+   * unread again) with each new reaction: `{ postType, benchmark, count, latestName, latestType }`.
+   */
+  FEED_REACTIONS = 'FEED_REACTIONS',
+  /**
+   * A member: someone commented on a feed post they are part of (subject: the post). One per post,
+   * updated with each new comment: `{ postType, benchmark, relation, count, latestName, excerpt }`;
+   * `relation` is why they hear of it (`OWNER`, `COACH`, `COMMENTER`, `REPLY`).
+   */
+  FEED_COMMENTS = 'FEED_COMMENTS',
+  /**
+   * ADMIN: a member reported a feed post or comment (subject: the post or comment):
+   * `{ postId, commentId, kind, excerpt }`. Resolved for every admin when it is removed or the
+   * reports are dismissed.
+   */
+  FEED_REPORTED = 'FEED_REPORTED',
 }
 
 /** The types about earned badges, read once the badges are claimed and removed with them. */

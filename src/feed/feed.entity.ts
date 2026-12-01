@@ -133,3 +133,125 @@ export class FeedPostExclusionEntity {
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
 }
+
+/** A member's reaction to a post: one per member and post, changeable. */
+@Entity('feed_reactions')
+@Index(['postId', 'type'])
+export class FeedReactionEntity {
+  @PrimaryColumn({ type: 'uuid' })
+  postId!: string;
+
+  @ManyToOne(() => FeedPostEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'postId' })
+  post?: FeedPostEntity;
+
+  @PrimaryColumn({ type: 'uuid' })
+  accountId!: string;
+
+  @ManyToOne(() => AccountEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'accountId' })
+  account?: AccountEntity;
+
+  /** `REACTION_TYPES` (text, like the post types). */
+  @Column({ type: 'varchar', length: 10 })
+  type!: string;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/**
+ * A comment on a post, or a reply to one (`parentId`: replies are one level deep, always to a
+ * top-level comment). Deleted by its author while it has replies, it stays as "Comment deleted"
+ * (`deletedAt`, its text cleared); removed by an admin, as "Comment removed" (`removedAt`).
+ */
+@Entity('feed_comments')
+@Index(['postId', 'createdAt'])
+export class FeedCommentEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  postId!: string;
+
+  @ManyToOne(() => FeedPostEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'postId' })
+  post?: FeedPostEntity;
+
+  @Column({ type: 'uuid' })
+  accountId!: string;
+
+  @ManyToOne(() => AccountEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'accountId' })
+  account?: AccountEntity;
+
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  parentId!: string | null;
+
+  @ManyToOne(() => FeedCommentEntity, { onDelete: 'CASCADE', nullable: true })
+  @JoinColumn({ name: 'parentId' })
+  parent?: FeedCommentEntity | null;
+
+  /** Plain text, trimmed, line breaks kept (1–500 characters). */
+  @Column({ type: 'text' })
+  body!: string;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  editedAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  deletedAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  removedAt!: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+}
+
+/**
+ * A member reported a post or a comment to the admins: one per member and item. Resolved when an
+ * admin removes the item or dismisses its reports.
+ */
+@Entity('feed_reports')
+@Index(['reporterAccountId', 'postId'], {
+  unique: true,
+  where: `"commentId" IS NULL`,
+})
+@Index(['reporterAccountId', 'commentId'], {
+  unique: true,
+  where: `"commentId" IS NOT NULL`,
+})
+@Index(['postId'])
+export class FeedReportEntity {
+  @PrimaryGeneratedColumn('uuid')
+  id!: string;
+
+  @Column({ type: 'uuid' })
+  postId!: string;
+
+  @ManyToOne(() => FeedPostEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'postId' })
+  post?: FeedPostEntity;
+
+  @Column({ type: 'uuid', nullable: true })
+  commentId!: string | null;
+
+  @ManyToOne(() => FeedCommentEntity, { onDelete: 'CASCADE', nullable: true })
+  @JoinColumn({ name: 'commentId' })
+  comment?: FeedCommentEntity | null;
+
+  @Column({ type: 'uuid' })
+  reporterAccountId!: string;
+
+  @ManyToOne(() => AccountEntity, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'reporterAccountId' })
+  reporter?: AccountEntity;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  resolvedAt!: Date | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt!: Date;
+}

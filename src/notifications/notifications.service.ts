@@ -152,6 +152,41 @@ export class NotificationsService {
       .delete({ type: In(types), subjectId });
   }
 
+  /**
+   * One account's notification of a type about a subject, created or replaced with new `params`
+   * (a running count: "Maria and 4 others reacted"). With `bump`, it is unread again and moves to
+   * the top (`createdAt` now); without, only its text changes (a reaction taken back).
+   */
+  async upsertFor(
+    manager: EntityManager,
+    accountId: string,
+    type: NotificationType,
+    subjectId: string,
+    params: Record<string, unknown>,
+    bump = true,
+  ): Promise<void> {
+    await manager.query(
+      `INSERT INTO notifications ("accountId", type, "subjectId", params)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT ("accountId", type, "subjectId") DO UPDATE SET params = EXCLUDED.params${
+         bump ? `, "readAt" = NULL, "createdAt" = now()` : ''
+       }`,
+      [accountId, type, subjectId, JSON.stringify(params)],
+    );
+  }
+
+  /** Deletes one account's notification of a type about a subject. */
+  async removeFor(
+    manager: EntityManager,
+    accountId: string,
+    type: NotificationType,
+    subjectId: string,
+  ): Promise<void> {
+    await manager
+      .getRepository(NotificationEntity)
+      .delete({ accountId, type, subjectId });
+  }
+
   private async adminIds(manager: EntityManager): Promise<string[]> {
     const admins = await manager.getRepository(AccountEntity).find({
       select: { id: true },

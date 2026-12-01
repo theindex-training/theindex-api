@@ -4,7 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, In, SelectQueryBuilder } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  In,
+  IsNull,
+  SelectQueryBuilder,
+} from 'typeorm';
 import { AccountEntity } from '../accounts/account.entity';
 import { AttendanceEntity } from '../attendance/attendance.entity';
 import { toGymLocalDate } from '../attendance/attendance-timezone.util';
@@ -18,13 +24,17 @@ import { AccountRole } from '../common/enums/account-role.enum';
 import { AccountStatus } from '../common/enums/account-status.enum';
 import { GymLocationEntity } from '../gym-locations/gym-location.entity';
 import { MediaService } from '../media/media.service';
+import { NotificationType } from '../notifications/notification-type.enum';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity';
 import { FeedPostType } from './feed-post-type.enum';
+import { ReactionSummary, reactionSummary } from './feed-interactions';
 import {
   FeedPostEntity,
   FeedPostExclusionEntity,
+  FeedReportEntity,
   FeedSettingsEntity,
 } from './feed.entity';
 import {
@@ -46,7 +56,7 @@ import {
   trainingPostedAt,
 } from './feed-rules';
 
-export type FeedTab = 'everyone' | 'mine';
+export type FeedTab = 'everyone' | 'mine' | 'member';
 
 /** Someone shown in the feed: their name (never a nickname) and photo. */
 export type FeedMember = {
@@ -124,7 +134,28 @@ export type FeedPostView = {
   training: FeedTrainingView | null;
   badges: FeedBadgeView[] | null;
   record: FeedRecordView | null;
-  can: { hide: boolean; show: boolean; remove: boolean };
+  reactions: ReactionSummary;
+  /** Comments shown on the post's page (gone ones with replies not counted). */
+  commentCount: number;
+  /** The newest comment, for the card. */
+  latestComment: FeedCommentPreview | null;
+  /** Admins: reports waiting on the post and its comments; null for everyone else. */
+  reportCount: number | null;
+  can: {
+    hide: boolean;
+    show: boolean;
+    remove: boolean;
+    react: boolean;
+    comment: boolean;
+    report: boolean;
+  };
+};
+
+export type FeedCommentPreview = {
+  id: string;
+  author: FeedMember;
+  body: string;
+  createdAt: Date;
 };
 
 export type FeedPage = { posts: FeedPostView[]; nextCursor: string | null };
@@ -142,7 +173,7 @@ export type FeedSettingsView = {
 };
 
 /** Who is reading, from their account as it is now (not the token). */
-type Viewer = {
+export type Viewer = {
   accountId: string;
   role: AccountRole;
   profile: MemberProfile | null;
@@ -187,6 +218,7 @@ export class FeedService {
     private readonly dataSource: DataSource,
     private readonly photos: ProfilePhotosService,
     private readonly media: MediaService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   // ---- producers ----
@@ -389,15 +421,25 @@ export class FeedService {
   /** A page of the feed, newest first, after `before` (the last page's `nextCursor`). */
   async feed(
     accountId: string,
-    opts: { tab?: FeedTab; before?: string; limit?: number } = {},
+    opts: {
+      tab?: FeedTab;
+      before?: string;
+      limit?: number;
+      member?: string;
+    } = {},
     now = new Date(),
   ): Promise<FeedPage> {
     const viewer = await this.viewer(accountId);
-    const tab = opts.tab ?? 'everyone';
+    const tab = opts.member ? 'member' : (opts.tab ?? 'everyone');
     const limit = opts.limit ?? DEFAULT_FEED_LIMIT;
     if (tab === 'mine' && !viewer.profile)
       return { posts: [], nextCursor: null };
-    const qb = this.visible(viewer, tab, now);
+    const member =
+      tab === 'member' ? await this.memberOf(opts.member ?? '') : undefined;
+    if (tab === 'member' && !member) {
+      throw new NotFoundException('Member not found');
+    }
+    const qb = this.visible(viewer, tab, now, member ?? undefined);
     if (opts.before) {
       const cursor = parseCursor(opts.before);
       qb.andWhere('(p."postedAt", p.id) < (:cAt, :cId)', {
@@ -450,14 +492,8 @@ export class FeedService {
     now = new Date(),
   ): Promise<FeedPostView> {
     const viewer = await this.viewer(accountId);
-    for (const tab of ['everyone', 'mine'] as FeedTab[]) {
-      if (tab === 'mine' && !viewer.profile) continue;
-      const found = await this.visible(viewer, tab, now)
-        .andWhere('p.id = :id', { id })
-        .getCount();
-      if (found) return (await this.views(viewer, [id]))[0];
-    }
-    throw new NotFoundException('Post not found');
+    await this.visiblePost(viewer, id, now);
+    return (await this.views(viewer, [id]))[0];
   }
 
   /**
@@ -472,12 +508,18 @@ export class FeedService {
     return this.setHidden(accountId, id, false);
   }
 
-  /** An admin removes a post: nobody sees it any more. */
+  /**
+   * An admin removes a post: nobody sees it any more, and the reports on it and its comments are
+   * resolved (for every admin).
+   */
   async remove(id: string): Promise<{ removed: true }> {
-    const result = await this.dataSource
-      .getRepository(FeedPostEntity)
-      .update({ id }, { removedAt: new Date() });
-    if (!result.affected) throw new NotFoundException('Post not found');
+    await this.dataSource.transaction(async (m) => {
+      const result = await m
+        .getRepository(FeedPostEntity)
+        .update({ id }, { removedAt: new Date() });
+      if (!result.affected) throw new NotFoundException('Post not found');
+      await resolveReports(m, this.notifications, { postId: id });
+    });
     return { removed: true };
   }
 
@@ -534,7 +576,8 @@ export class FeedService {
 
   // ---- internals ----
 
-  private async viewer(accountId: string): Promise<Viewer> {
+  /** The reader, from their account as it is now (404 for an unknown account). */
+  async viewer(accountId: string): Promise<Viewer> {
     const account = await this.dataSource
       .getRepository(AccountEntity)
       .findOne({ where: { id: accountId } });
@@ -549,16 +592,56 @@ export class FeedService {
     };
   }
 
+  /** The post when the viewer can see it, else 404. */
+  async visiblePost(
+    viewer: Viewer,
+    id: string,
+    now = new Date(),
+  ): Promise<FeedPostEntity> {
+    for (const tab of ['everyone', 'mine'] as FeedTab[]) {
+      if (tab === 'mine' && !viewer.profile) continue;
+      const found = await this.visible(viewer, tab, now)
+        .andWhere('p.id = :id', { id })
+        .getOne();
+      if (found) return found;
+    }
+    throw new NotFoundException('Post not found');
+  }
+
+  /** A member's account and what the member tab needs of them; null when it isn't a member. */
+  async memberOf(accountId: string): Promise<MemberTarget | null> {
+    if (!UUID_PATTERN.test(accountId)) return null;
+    const account = await this.dataSource
+      .getRepository(AccountEntity)
+      .findOne({ where: { id: accountId } });
+    const profile = account ? memberProfileOf(account) : null;
+    if (!account || !profile) return null;
+    const settings = await this.dataSource
+      .getRepository(FeedSettingsEntity)
+      .findOne({ where: { accountId } });
+    return {
+      account,
+      profile,
+      traineeId: profile.kind === 'trainee' ? profile.id : null,
+      sharesTrainings: profile.kind === 'trainee' && !!settings?.trainings,
+      settings,
+    };
+  }
+
   /**
    * The posts a viewer sees on a tab, as a query to narrow, order and page.
    * - Everyone: every class's card, and personal posts that aren't taken off the feed, whose actor
    *   is a member who shares that kind (the viewer's own always).
    * - Mine: the classes they trained in or coached, and their own personal posts, hidden ones too.
+   * - Member (a profile page): what the viewer sees on Everyone that is about that member: their
+   *   personal posts, and the classes they trained in while they share their trainings (or are
+   *   the viewer) and haven't taken themselves off the card.
    */
   private visible(
     viewer: Viewer,
     tab: FeedTab,
     now: Date,
+    member?: MemberTarget,
   ): SelectQueryBuilder<FeedPostEntity> {
     const qb = this.dataSource
       .getRepository(FeedPostEntity)
@@ -572,14 +655,30 @@ export class FeedService {
         traineeId: viewer.traineeId,
         trainerId: viewer.trainerId,
       });
-    if (tab === 'everyone') {
+    if (tab === 'everyone' || tab === 'member') {
       qb.andWhere(
         `((p.type = 'TRAINING' AND ${classAttendance()})
           OR (p.type <> 'TRAINING' AND p."hiddenAt" IS NULL AND ${ACTOR_IS_MEMBER}
               AND ${RESULT_EXISTS}
               AND (p."actorAccountId" = :viewer OR ${ACTOR_SHARES})))`,
       );
-    } else {
+    }
+    if (tab === 'member' && member) {
+      const showsClasses =
+        !!member.traineeId &&
+        (member.sharesTrainings || member.account.id === viewer.accountId);
+      qb.andWhere(
+        `(p."actorAccountId" = :member${
+          showsClasses
+            ? ` OR (p.type = 'TRAINING'
+                AND ${classAttendance(' AND t."traineeId" = :memberTrainee')}
+                AND NOT EXISTS (SELECT 1 FROM feed_post_exclusions x
+                  WHERE x."postId" = p.id AND x."accountId" = :member))`
+            : ''
+        })`,
+        { member: member.account.id, memberTrainee: member.traineeId },
+      );
+    } else if (tab === 'mine') {
       qb.andWhere(
         `((p.type = 'TRAINING' AND (
               ${classAttendance(' AND t."traineeId" = :traineeId')}
@@ -678,9 +777,11 @@ export class FeedService {
         })
       : [];
     const excludedMe = new Set(exclusions.map((e) => e.postId));
+    const interactions = await this.interactions(m, viewer, ordered, people);
     await people.load();
+    const member = !!viewer.profile;
 
-    return ordered.map((post): FeedPostView => {
+    const base = ordered.map((post): BasePostView => {
       const isAdmin = viewer.role === AccountRole.ADMIN;
       if (post.type === FeedPostType.TRAINING) {
         const card = classes.get(post.id)!;
@@ -742,6 +843,124 @@ export class FeedService {
         can: { hide: mine && !hidden, show: mine && hidden, remove: isAdmin },
       };
     });
+    return base.map((view, i) => {
+      const post = ordered[i];
+      const own = post.actorAccountId === viewer.accountId;
+      const extra = interactions.get(post.id)!;
+      return {
+        ...view,
+        reactions: extra.reactions,
+        commentCount: extra.commentCount,
+        latestComment: extra.latestComment
+          ? {
+              ...extra.latestComment,
+              author: people.member(
+                extra.latestComment.profile,
+                extra.latestComment.accountId,
+              ),
+            }
+          : null,
+        reportCount: extra.reportCount,
+        can: {
+          ...view.can,
+          react: member,
+          comment: member,
+          report: member && !own,
+        },
+      };
+    });
+  }
+
+  /** Each post's reactions, comment count, newest comment and (for admins) waiting reports. */
+  private async interactions(
+    m: EntityManager,
+    viewer: Viewer,
+    posts: FeedPostEntity[],
+    people: People,
+  ) {
+    const ids = posts.map((p) => p.id);
+    const [reactionRows, mineRows, commentRows, latestRows, reportRows] =
+      await Promise.all([
+        m.query<{ postId: string; type: string; count: string }[]>(
+          `SELECT "postId", type, count(*) AS count FROM feed_reactions
+           WHERE "postId" = ANY($1) GROUP BY "postId", type`,
+          [ids],
+        ),
+        m.query<{ postId: string; type: string }[]>(
+          `SELECT "postId", type FROM feed_reactions
+           WHERE "postId" = ANY($1) AND "accountId" = $2`,
+          [ids, viewer.accountId],
+        ),
+        m.query<{ postId: string; count: string }[]>(
+          `SELECT c."postId", count(*) AS count FROM feed_comments c
+           WHERE c."postId" = ANY($1) AND ${COMMENT_SHOWN} GROUP BY c."postId"`,
+          [ids],
+        ),
+        m.query<
+          {
+            id: string;
+            postId: string;
+            accountId: string;
+            body: string;
+            createdAt: Date;
+          }[]
+        >(
+          `SELECT DISTINCT ON (c."postId") c.id, c."postId", c."accountId",
+             c.body, c."createdAt"
+           FROM feed_comments c
+           WHERE c."postId" = ANY($1) AND c."deletedAt" IS NULL
+             AND c."removedAt" IS NULL AND ${COMMENT_PARENT_SHOWN}
+           ORDER BY c."postId", c."createdAt" DESC, c.id DESC`,
+          [ids],
+        ),
+        viewer.role === AccountRole.ADMIN
+          ? m.query<{ postId: string; count: string }[]>(
+              `SELECT "postId", count(*) AS count FROM feed_reports
+               WHERE "postId" = ANY($1) AND "resolvedAt" IS NULL
+               GROUP BY "postId"`,
+              [ids],
+            )
+          : Promise.resolve(null),
+      ]);
+    const authors = await authorProfiles(
+      m,
+      latestRows.map((r) => r.accountId),
+    );
+    for (const profile of authors.values()) people.want(profile);
+
+    return new Map(
+      ids.map((id) => {
+        const latest = latestRows.find((r) => r.postId === id);
+        const profile = latest ? authors.get(latest.accountId) : undefined;
+        return [
+          id,
+          {
+            reactions: reactionSummary(
+              reactionRows
+                .filter((r) => r.postId === id)
+                .map((r) => ({ type: r.type, count: Number(r.count) })),
+              mineRows.find((r) => r.postId === id)?.type ?? null,
+            ),
+            commentCount: Number(
+              commentRows.find((r) => r.postId === id)?.count ?? 0,
+            ),
+            latestComment:
+              latest && profile
+                ? {
+                    id: latest.id,
+                    accountId: latest.accountId,
+                    profile,
+                    body: latest.body,
+                    createdAt: new Date(latest.createdAt),
+                  }
+                : null,
+            reportCount: reportRows
+              ? Number(reportRows.find((r) => r.postId === id)?.count ?? 0)
+              : null,
+          },
+        ];
+      }),
+    );
   }
 
   /** Each card's class: its attendees (with their sharing), gym, coach and workout. */
@@ -939,11 +1158,81 @@ export class FeedService {
   }
 }
 
+/** A post's view before its reactions and comments are added. */
+type BasePostView = Omit<
+  FeedPostView,
+  'reactions' | 'commentCount' | 'latestComment' | 'reportCount' | 'can'
+> & { can: { hide: boolean; show: boolean; remove: boolean } };
+
+/** The member whose profile page lists their posts. */
+export type MemberTarget = {
+  account: AccountEntity;
+  profile: MemberProfile;
+  traineeId: string | null;
+  sharesTrainings: boolean;
+  settings: FeedSettingsEntity | null;
+};
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A comment the thread shows: not gone, or gone with a reply that isn't. */
+export const COMMENT_SHOWN = `((c."deletedAt" IS NULL AND c."removedAt" IS NULL)
+  OR (c."parentId" IS NULL AND EXISTS (SELECT 1 FROM feed_comments r
+    WHERE r."parentId" = c.id AND r."deletedAt" IS NULL AND r."removedAt" IS NULL)))`;
+/** A reply whose top-level comment the thread still shows (a gone one keeps its replies). */
+const COMMENT_PARENT_SHOWN = `(c."parentId" IS NULL OR EXISTS (
+  SELECT 1 FROM feed_comments pc WHERE pc.id = c."parentId"))`;
+
+/**
+ * The profile each account comments as (its name and photo). Unlike `memberProfileOf`, a
+ * disabled account still has one, so its comments keep its name.
+ */
+export async function authorProfiles(
+  m: EntityManager,
+  accountIds: string[],
+): Promise<Map<string, MemberProfile>> {
+  const ids = [...new Set(accountIds)];
+  if (!ids.length) return new Map();
+  const accounts = await m.find(AccountEntity, { where: { id: In(ids) } });
+  const result = new Map<string, MemberProfile>();
+  for (const a of accounts) {
+    const profile = memberProfileOf({ ...a, status: AccountStatus.ACTIVE });
+    if (profile) result.set(a.id, profile);
+  }
+  return result;
+}
+
+/**
+ * Resolves the waiting reports on a post (and its comments) or on one comment, and the admins'
+ * notifications about them.
+ */
+export async function resolveReports(
+  m: EntityManager,
+  notifications: NotificationsService,
+  target: { postId: string } | { commentId: string },
+): Promise<void> {
+  const rows = await m.find(FeedReportEntity, {
+    where: { ...target, resolvedAt: IsNull() },
+  });
+  if (!rows.length) return;
+  await m.update(
+    FeedReportEntity,
+    { id: In(rows.map((r) => r.id)) },
+    { resolvedAt: new Date() },
+  );
+  await notifications.resolveSubjects(
+    m,
+    [NotificationType.FEED_REPORTED],
+    [...new Set(rows.map((r) => r.commentId ?? r.postId))],
+  );
+}
+
 /** A uuid nothing has, for `In([])`, which TypeORM can't express. */
 const NO_ID = '00000000-0000-0000-0000-000000000000';
 
 /** Names and photos of the trainee and trainer profiles a page shows, loaded at once. */
-class People {
+export class People {
   private readonly trainees = new Set<string>();
   private readonly trainers = new Set<string>();
   private names = new Map<string, string>();

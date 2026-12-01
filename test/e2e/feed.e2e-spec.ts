@@ -114,4 +114,89 @@ describe('Feed (e2e)', () => {
     await get(`/api/feed/posts/${card.id}`, anaToken).expect(404);
     await get('/api/feed?before=nonsense', anaToken).expect(400);
   });
+
+  it('FD-20 FD-23 FD-27 FD-28 members react, comment and report over HTTP; a member page', async () => {
+    const c = ctx();
+    const [ana, boris, trainer, gym] = await Promise.all([
+      c.trainee('Ana'),
+      c.trainee('Boris'),
+      c.trainer('Coach Ivo'),
+      c.location('Lozenets'),
+    ]);
+    const admin = await c.loginAsAdmin();
+    const anaToken = await c.provisionAndLogin('trainee', ana.id);
+    const borisToken = await c.provisionAndLogin('trainee', boris.id);
+    const as = (token: string) => ({
+      get: (path: string) =>
+        c.http().get(path).set('Authorization', `Bearer ${token}`),
+      post: (path: string, body: object = {}) =>
+        c.http().post(path).set('Authorization', `Bearer ${token}`).send(body),
+      put: (path: string, body: object) =>
+        c.http().put(path).set('Authorization', `Bearer ${token}`).send(body),
+    });
+
+    await as(admin)
+      .post('/api/attendance', {
+        traineeId: ana.id,
+        trainerId: trainer.id,
+        locationId: gym.id,
+        trainedAt: '2026-11-20T16:30:00.000Z',
+      })
+      .expect(201);
+    const [card] = (
+      (await as(borisToken).get('/api/feed').expect(200)).body as Page
+    ).posts;
+
+    const reacted = await as(borisToken)
+      .put(`/api/feed/posts/${card.id}/reaction`, { type: 'FIRE' })
+      .expect(200);
+    expect(reacted.body).toMatchObject({ total: 1, mine: 'FIRE' });
+    await as(borisToken)
+      .put(`/api/feed/posts/${card.id}/reaction`, { type: 'BOO' })
+      .expect(400);
+
+    const comment = await as(borisToken)
+      .post(`/api/feed/posts/${card.id}/comments`, { body: 'Strong work' })
+      .expect(201);
+    await as(anaToken)
+      .post(`/api/feed/posts/${card.id}/comments`, {
+        body: 'Thanks!',
+        parentId: (comment.body as { id: string }).id,
+      })
+      .expect(201);
+    await as(anaToken)
+      .post(`/api/feed/posts/${card.id}/comments`, { body: '  ' })
+      .expect(400);
+    const thread = await as(anaToken)
+      .get(`/api/feed/posts/${card.id}/comments`)
+      .expect(200);
+    expect(thread.body).toMatchObject([
+      {
+        body: 'Strong work',
+        author: { name: 'Boris' },
+        replies: [{ body: 'Thanks!', author: { name: 'Ana' } }],
+      },
+    ]);
+
+    await as(anaToken)
+      .post(`/api/feed/comments/${(comment.body as { id: string }).id}/report`)
+      .expect(200);
+    const post = await as(admin).get(`/api/feed/posts/${card.id}`).expect(200);
+    expect(post.body).toMatchObject({ reportCount: 1, commentCount: 2 });
+    await as(admin)
+      .post('/api/feed/reports/dismiss', { postId: card.id })
+      .expect(200);
+
+    const page = await as(anaToken)
+      .get(`/api/members/${String(jwtPayload(borisToken).sub)}`)
+      .expect(200);
+    expect(page.body).toMatchObject({
+      member: { name: 'Boris' },
+      isMe: false,
+      trainings: null,
+    });
+    await as(anaToken)
+      .get(`/api/feed?member=${String(jwtPayload(anaToken).sub)}`)
+      .expect(200);
+  });
 });
