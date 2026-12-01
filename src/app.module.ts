@@ -12,6 +12,7 @@ import { BootstrapModule } from './bootstrap/bootstrap.module';
 import { BadgesModule } from './badges/badges.module';
 import { BenchmarksModule } from './benchmarks/benchmarks.module';
 import { CashRegisterModule } from './cash-register/cash-register.module';
+import { FeedModule } from './feed/feed.module';
 import { ExercisesModule } from './exercises/exercises.module';
 import { GymLocationsModule } from './gym-locations/gym-locations.module';
 import { GymSubscriptionsModule } from './gym-subscriptions/gym-subscriptions.module';
@@ -52,6 +53,7 @@ import { WorkoutsModule } from './workouts/workouts.module';
     }),
 
     BootstrapModule,
+    FeedModule,
     CashRegisterModule,
     AuthModule,
     AccountsModule,

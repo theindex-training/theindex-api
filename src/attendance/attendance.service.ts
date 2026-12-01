@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { FeedService } from '../feed/feed.service';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
 import { DataSource, EntityManager, In, Repository } from 'typeorm';
@@ -52,6 +53,7 @@ export class AttendanceService {
     private readonly photos: ProfilePhotosService,
     private readonly notifications: NotificationsService,
     private readonly badges: BadgesService,
+    private readonly feed: FeedService,
   ) {}
 
   async create(dto: CreateAttendanceDto) {
@@ -828,6 +830,8 @@ export class AttendanceService {
         [NotificationType.ATTENDANCE_REGISTERED],
         id,
       );
+      // The class's feed card goes once nobody's attendance is left on it.
+      await this.feed.trainingAttendanceRemoved(manager, attendance);
 
       // The credit given back pays the trainee's oldest unpaid training.
       if (creditRestored) {
@@ -855,6 +859,7 @@ export class AttendanceService {
       locationId,
     );
     await this.notifyRegistered(manager, created.attendance);
+    await this.feed.trainingSaved(manager, created.attendance);
     return created;
   }
 

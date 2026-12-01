@@ -1,6 +1,7 @@
 import { BadgesModule } from '../badges/badges.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { Module } from '@nestjs/common';
+import { FeedModule } from '../feed/feed.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { GymLocationEntity } from '../gym-locations/gym-location.entity';
 import { GymSubscriptionEntity } from '../gym-subscriptions/gym-subscription.entity';
@@ -29,6 +30,7 @@ import { AttendanceService } from './attendance.service';
     ProfilePhotosModule,
     NotificationsModule,
     BadgesModule,
+    FeedModule,
   ],
   controllers: [AttendanceController],
   providers: [AttendanceService],

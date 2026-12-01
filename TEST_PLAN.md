@@ -675,6 +675,14 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **BDG-60..63** [I] P1. The admin's: an achievement created last with levels in order (thresholds must go up); levels changed in place, an earned level can't be dropped nor an earned achievement deleted, an unused one can; a month's rule changes only before it starts, floor above ceiling refused, a started month can be switched off; artwork as transparent WebPs 256/512 for a month and a level, replaced pictures removed with their files, shown on the trainee's overview (a level's own, else none), wrong targets 400/404.
 - [x] **BDG-52** [E] P1. The admin sets a month's goal (an unknown goal or a share over 100: 400) and renames the Grand Slam (trainers 403); creates (DTO: trimmed name; unknown field, unknown material or measure, no levels 400), lists, changes a month's rule, deactivates and deletes; trainers get 403.
 
+## 21. Feed (new feature, tests written with it)
+- [x] **Module done** (pure: `feed/feed-rules.spec.ts`; services: `feed/feed.service.int-spec.ts`; HTTP: `test/e2e/feed.e2e-spec.ts` and the role matrix)
+- [x] **FD-U01..U09** [U] P0. Who is a member (an active account with the profile its role takes part as; an admin without one never is), the switches per profile kind, a class's end (its training time, the next day past midnight, else an hour) and when its card enters the feed, badges grouped within 30 minutes, a result's standing against the ones logged before it, the cursor, twelve months' retention, what a viewer sees of a class's attendees, and who sees a personal post.
+- [x] **FD-01..06** [I] P0. A class with attendance gets one card per coach, shown once its training time is over (the week slot's, with its workout's title) or at once when saved later; everyone sees it, naming only the attendees who share and the viewer, counting the rest (accounts or not); deleting its last attendance deletes it; an attendee takes themselves off it and back.
+- [x] **FD-07..10** [I] P0. Connecting an account posts its welcome (others see it once shared); claimed badges make one post, joined within 30 minutes; each personal best is a post that stays when beaten, a lesser result posts nothing, an edit keeps the post without the PR claim, deleting the result deletes it.
+- [x] **FD-11..15** [I] P0. Sharing is opt-in (making it default to on fails FD-02/FD-12); trainers get only their switches; an admin without a profile reads and can't save settings; turning sharing off hides past posts; Mine lists one's own (hidden ones too) and the classes trained in or coached; cursor paging, the new-posts count and a bad cursor (400); an admin's removal; the daily job deletes old posts and cards left without attendance.
+- [x] **FD-E1** [E] P0. Over HTTP: a class reaches the feed, sharing names the trainee, unknown setting fields 400, a trainee can't remove a post, an admin can.
+
 ---
 
 ## Out of scope
@@ -761,6 +769,8 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | DELETE | `/accounts/:id/permanent` | ✅ | 🔒 | 🔒 |
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
+| GET / PUT / POST | `/feed`, `/feed/new-count`, `/feed/settings`, `/feed/posts/:id`, `/feed/posts/:id/hide`, `/feed/posts/:id/show` | ✅ (own view; `PUT /feed/settings` 403 without a profile) | ✅ (own view) | ✅ (own view) |
+| DELETE | `/feed/posts/:id` | ✅ | 🔒 | 🔒 |
 | GET / POST | `/badges/me`, `/badges/me/claim-all`, `/badges/me/:id/claim` | 🔒 | 🔒 | ✅ (own) |
 | GET | `/badges/trainees/:traineeId` | ✅ | ✅ | 🔒 |
 | GET / POST / PATCH / DELETE / PUT | `/badges`, `/badges/achievements`, `/badges/achievements/:id`, `/badges/months/:id`, `/badges/years/:id`, `/badges/:id/image`, `/badges/:id/levels/:level/image` | ✅ | 🔒 | 🔒 |

@@ -1,4 +1,5 @@
 import { NotificationType } from '../notifications/notification-type.enum';
+import { FeedService } from '../feed/feed.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   BadRequestException,
@@ -47,6 +48,7 @@ export class AccountAdminService {
     private readonly repo: Repository<AccountEntity>,
     private readonly photos: ProfilePhotosService,
     private readonly notifications: NotificationsService,
+    private readonly feed: FeedService,
   ) {}
 
   async list(query: ListAccountsQueryDto): Promise<AccountView[]> {
@@ -125,6 +127,7 @@ export class AccountAdminService {
           acc.trainerProfileId = trainer.id;
         }
         await m.save(acc);
+        await this.feed.memberJoined(m, acc.id);
         // Done, whichever admin did it: read for every admin.
         await this.notifications.resolve(
           m,

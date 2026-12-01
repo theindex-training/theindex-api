@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { FeedModule } from '../feed/feed.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { ExercisesModule } from '../exercises/exercises.module';
 import { ProfilePhotosModule } from '../profile-photos/profile-photos.module';
@@ -24,6 +25,7 @@ import { BenchmarksService } from './benchmarks.service';
     ]),
     ExercisesModule,
     ProfilePhotosModule,
+    FeedModule,
   ],
   controllers: [
     BenchmarksController,

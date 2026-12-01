@@ -1,4 +1,5 @@
 import { E2E_ADMIN, jwtPayload, messageOf, setupE2eSuite } from './e2e-app';
+import { NOT_A_MEMBER_MESSAGE } from '../../src/feed/feed.service';
 
 /**
  * AUTH-11: route x role matrix (TEST_PLAN.md Appendix A), driven by data.
@@ -55,6 +56,8 @@ const NO_RESULTS = {
   handler:
     'Results are logged by trainees and trainers: this account has no trainee or trainer profile',
 };
+// Nor does it take part in the feed: it reads it and moderates.
+const NOT_A_MEMBER = { handler: NOT_A_MEMBER_MESSAGE };
 const RANDOM_RESULT_ID = '7d1d0b8e-3c5a-4f7e-9a8b-0c1d2e3f4a5b';
 
 // Valid ChangePasswordDto, so a TRAINEE on someone else's id reaches the
@@ -115,6 +118,15 @@ const MATRIX: Row[] = [
   r('GET /notifications/unread-count', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/read-all', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/:id/read', ALLOW, ALLOW, ALLOW),
+  // The members' feed: everyone reads it; only members (a profile) set what they share.
+  r('GET /feed', ALLOW, ALLOW, ALLOW),
+  r('GET /feed/new-count', ALLOW, ALLOW, ALLOW),
+  r('GET /feed/settings', ALLOW, ALLOW, ALLOW),
+  r('PUT /feed/settings', NOT_A_MEMBER, ALLOW, ALLOW, {}),
+  r('GET /feed/posts/:id', ALLOW, ALLOW, ALLOW),
+  r('POST /feed/posts/:id/hide', ALLOW, ALLOW, ALLOW),
+  r('POST /feed/posts/:id/show', ALLOW, ALLOW, ALLOW),
+  r('DELETE /feed/posts/:id', ALLOW, GUARD, GUARD),
   // Badges: a trainee's own; staff read a trainee's.
   r('GET /badges/me', GUARD, GUARD, ALLOW),
   r('POST /badges/me/claim-all', GUARD, GUARD, ALLOW),
@@ -312,7 +324,7 @@ describe('AUTH-11 role matrix (e2e)', () => {
   async function call(row: Row, path: string, token?: string) {
     const c = ctx();
     const method = row.route.split(' ')[0].toLowerCase() as
-      'get' | 'post' | 'patch' | 'delete';
+      'get' | 'post' | 'put' | 'patch' | 'delete';
     let req = c.http()[method](path);
     if (token) req = req.set('Authorization', `Bearer ${token}`);
     if (row.body) req = req.send(row.body);

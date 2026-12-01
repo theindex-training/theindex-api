@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { FeedModule } from '../feed/feed.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccountEntity } from '../accounts/account.entity';
 import { AuthModule } from '../auth/auth.module';
@@ -10,6 +11,7 @@ import { AccountSetupService } from './account-setup.service';
 @Module({
   imports: [
     AuthModule,
+    FeedModule,
     TypeOrmModule.forFeature([
       AccountEntity,
       TraineeProfileEntity,

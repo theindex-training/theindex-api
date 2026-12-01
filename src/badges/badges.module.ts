@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { FeedModule } from '../feed/feed.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AttendanceEntity } from '../attendance/attendance.entity';
 import { ExerciseEntity } from '../exercises/exercise.entity';
@@ -49,6 +50,7 @@ import { BadgesService } from './badges.service';
     ]),
     NotificationsModule,
     MediaModule,
+    FeedModule,
   ],
   controllers: [BadgesController],
   providers: [BadgesService, BadgesAdminService, BadgesCronService],
