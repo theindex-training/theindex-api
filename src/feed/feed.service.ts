@@ -114,6 +114,8 @@ export type FeedRecordView = {
 
 export type FeedPostView = {
   id: string;
+  /** Where the feed stands at this post: `new-count?after=` the newest one shown. */
+  cursor: string;
   type: FeedPostType;
   postedAt: Date;
   actor: FeedMember | null;
@@ -692,6 +694,7 @@ export class FeedService {
         );
         return {
           id: post.id,
+          cursor: encodeCursor(post),
           type: post.type,
           postedAt: post.postedAt,
           actor: null,
@@ -722,6 +725,7 @@ export class FeedService {
       const hidden = !!post.hiddenAt;
       return {
         id: post.id,
+        cursor: encodeCursor(post),
         type: post.type,
         postedAt: post.postedAt,
         actor: profile ? people.member(profile, post.actorAccountId) : null,

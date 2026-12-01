@@ -592,7 +592,7 @@ describe('FeedService (integration)', () => {
       // Counted from the newest post shown ("Member 4").
       const afterFirst = await feed(fx).newCount(
         ana.account.id,
-        encodeAfter(first.posts[0].postedAt, first.posts[0].id),
+        first.posts[0].cursor,
       );
       expect(afterFirst).toEqual({ count: 2 });
 
@@ -636,9 +636,3 @@ describe('FeedService (integration)', () => {
     });
   });
 });
-
-function encodeAfter(postedAt: Date, id: string): string {
-  return Buffer.from(`${postedAt.toISOString()}|${id}`, 'utf8').toString(
-    'base64url',
-  );
-}
