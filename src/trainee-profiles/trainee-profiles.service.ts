@@ -452,6 +452,11 @@ export class TraineeProfilesService {
 
     const totalAttendances = Number(totalAttendancesRaw?.count ?? 0);
 
+    const photos = await this.photos.thumbnails({
+      traineeProfileIds: topTrainingPartnersRaw.map((row) => row.traineeId),
+      trainerProfileIds: [],
+    });
+
     return {
       traineeId: id,
       totalAttendances,
@@ -459,6 +464,7 @@ export class TraineeProfilesService {
         traineeId: row.traineeId,
         traineeName: row.traineeName,
         trainingsTogether: Number(row.trainingsTogether),
+        photoUrl: photos.trainee.get(row.traineeId) ?? null,
       })),
       topTrainers: topTrainersRaw.map((row) => ({
         trainerId: row.trainerId,

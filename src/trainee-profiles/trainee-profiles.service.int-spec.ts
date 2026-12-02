@@ -17,6 +17,9 @@ import { AccountStatus } from '../common/enums/account-status.enum';
 import { AttendancePaymentStatus } from '../common/enums/attendance-payment-status.enum';
 import { PlanType } from '../common/enums/plan-type.enum';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum';
+import { MediaEntity } from '../media/media.entity';
+import { MediaKind } from '../media/media-kind';
+import { ProfilePhotoEntity } from '../profile-photos/profile-photo.entity';
 import { TraineeProfileEntity } from './trainee-profile.entity';
 import { TraineeProfilesModule } from './trainee-profiles.module';
 import { TraineeProfilesService } from './trainee-profiles.service';
@@ -579,8 +582,18 @@ describe('TraineeProfilesService (integration)', () => {
       expect(insights.traineeId).toBe(ana.id);
       expect(insights.totalAttendances).toBe(3);
       expect(insights.topTrainingPartners).toEqual([
-        { traineeId: bob.id, traineeName: 'Bob', trainingsTogether: 2 },
-        { traineeId: cid.id, traineeName: 'Cid', trainingsTogether: 2 },
+        {
+          traineeId: bob.id,
+          traineeName: 'Bob',
+          trainingsTogether: 2,
+          photoUrl: null,
+        },
+        {
+          traineeId: cid.id,
+          traineeName: 'Cid',
+          trainingsTogether: 2,
+          photoUrl: null,
+        },
       ]);
       expect(insights.topTrainers).toEqual([
         { trainerId: zed.id, trainerName: 'Zed', trainingsCount: 2 },
@@ -605,6 +618,70 @@ describe('TraineeProfilesService (integration)', () => {
       expect(insights.topTimeSlots).toEqual([
         { timeSlot: '18:00-18:59', trainingsCount: 2 },
         { timeSlot: '00:00-00:59', trainingsCount: 1 },
+      ]);
+    });
+
+    it("TRN-08b a training partner's profile photo thumbnail is their photoUrl, null without one", async () => {
+      const fx = fixtures();
+      const [ana, bob, cid] = await Promise.all([
+        fx.trainee('Ana'),
+        fx.trainee('Bob'),
+        fx.trainee('Cid'),
+      ]);
+      const zed = await fx.trainer('Zed');
+      const loc = await fx.location('Main');
+      const trainedAt = new Date('2025-12-03T07:00:00.000Z');
+      for (const t of [ana, bob, cid]) {
+        await fx.insertAttendance({
+          traineeId: t.id,
+          trainerId: zed.id,
+          locationId: loc.id,
+          trainedAt,
+        });
+      }
+
+      // Bob has a photo (the private original and the public crops); Cid has none.
+      const media = fx.ds.getRepository(MediaEntity);
+      const folder = 'profile-photos/bob';
+      const original = await media.save(
+        media.create({
+          id: randomUUID(),
+          kind: MediaKind.PROFILE_PHOTO_ORIGINAL,
+          masterPath: 'profile-photo-originals/bob/original.jpg',
+          sizeBytes: 1,
+        }),
+      );
+      const photo = await media.save(
+        media.create({
+          id: randomUUID(),
+          kind: MediaKind.PROFILE_PHOTO,
+          masterPath: `${folder}/s512.webp`,
+          width: 512,
+          height: 512,
+          variants: [
+            { path: `${folder}/s128.webp`, width: 128, height: 128 },
+            { path: `${folder}/s512.webp`, width: 512, height: 512 },
+          ],
+          sizeBytes: 1,
+        }),
+      );
+      const photos = fx.ds.getRepository(ProfilePhotoEntity);
+      await photos.save(
+        photos.create({
+          traineeProfileId: bob.id,
+          originalMediaId: original.id,
+          photoMediaId: photo.id,
+          crop: { x: 0, y: 0, width: 1, height: 1, rotation: 0 },
+        }),
+      );
+
+      const insights = await svc(fx).trainingInsights(ana.id);
+
+      expect(
+        insights.topTrainingPartners.map((p) => [p.traineeName, p.photoUrl]),
+      ).toEqual([
+        ['Bob', expect.stringMatching(/\/profile-photos\/bob\/s128\.webp$/)],
+        ['Cid', null],
       ]);
     });
 

@@ -172,6 +172,7 @@ Home gyms: a trainee profile's optional `preferredGymId` and a trainer profile's
   - The picture is kept privately as a `PROFILE_PHOTO_ORIGINAL` (upright, metadata such as GPS removed, at most 2048 px, JPEG); the crops are a public `PROFILE_PHOTO` (`s128.webp`, `s512.webp`). Every new picture or crop is a new media item (new random id, so a URL never changes content); the replaced items and their files are removed. `profile_photos` (one row per trainee or trainer profile) points at both and keeps the crop; changes lock the profile's row. Deleting a profile (`hardDelete`) removes its photo's files too.
   - Shown to everyone who sees the person's name, as `photoUrl` (the thumbnail, or null), on every response that lists people:
     - leaderboard rows;
+    - the training partners of `GET /api/trainees/me/training-insights`;
     - `GET /api/trainees`, `GET /api/trainees/:id`, `GET /api/trainers`, `GET /api/trainers/:id` (`listWithPhotos` / `getWithPhoto` in both services; the plain `list` / `getById` stay entities for internal use);
     - the trainees of `GET /api/attendance/sessions` (`entities.trainees`), the rows of `GET /api/subscription-renewals`, the trainees of `GET /api/schedules/slots/:id`;
     - accounts (`GET /api/accounts`, `/:id/details`): `profile.photoUrl` of the connected profile (`accountView`'s `photos` lookup).
