@@ -9,6 +9,25 @@ import { FeedPostType } from './feed-post-type.enum';
 /** A member's sharing switches, one per kind of post. */
 export type FeedSettingKey = 'trainings' | 'badges' | 'records' | 'joined';
 
+/** Who a member shares a kind of post with: nobody (the default), their friends, or everyone. */
+export const FEED_AUDIENCES = ['NOBODY', 'FRIENDS', 'EVERYONE'] as const;
+export type FeedAudience = (typeof FEED_AUDIENCES)[number];
+
+export function isFeedAudience(value: unknown): value is FeedAudience {
+  return (FEED_AUDIENCES as readonly unknown[]).includes(value);
+}
+
+/**
+ * Whether an audience lets a viewer see a kind of post: everyone, or friends when the viewer is
+ * one. (The author always sees their own; that is decided by the caller.)
+ */
+export function audienceAllows(
+  audience: FeedAudience | null | undefined,
+  isFriend: boolean,
+): boolean {
+  return audience === 'EVERYONE' || (audience === 'FRIENDS' && isFriend);
+}
+
 export const FEED_SETTING_KEYS: FeedSettingKey[] = [
   'trainings',
   'badges',
@@ -189,8 +208,10 @@ export type CardAttendee = {
   traineeId: string;
   /** Their member account, or null (no account, not active). */
   accountId: string | null;
-  /** They share their trainings. */
+  /** They share their trainings with this viewer (everyone, or friends and the viewer is one). */
   shares: boolean;
+  /** They and the viewer blocked one another (either way): never named to each other. */
+  blocked?: boolean;
   /** They took themselves off this card. */
   excluded: boolean;
 };
@@ -206,7 +227,8 @@ export function cardAttendees<T extends CardAttendee>(
 ): { shown: T[]; othersCount: number; includesMe: boolean } {
   const isMe = (a: T) => !!viewerTraineeId && a.traineeId === viewerTraineeId;
   const shown = attendees.filter(
-    (a) => !!a.accountId && !a.excluded && (a.shares || isMe(a)),
+    (a) =>
+      !!a.accountId && !a.excluded && (isMe(a) || (a.shares && !a.blocked)),
   );
   return {
     shown,
@@ -221,8 +243,14 @@ export type PersonalPostAccess = {
   actorAccountId: string;
   /** The actor is a member (active, with a profile). */
   actorIsMember: boolean;
-  /** The actor shares this kind of post. */
-  shares: boolean;
+  /** Who the actor shares this kind of post with. */
+  audience: FeedAudience;
+  /** The viewer and the actor are friends. */
+  friends: boolean;
+  /** One of them blocked the other. */
+  blocked: boolean;
+  /** Admins see past blocks, to moderate. */
+  viewerIsAdmin: boolean;
   hidden: boolean;
   removed: boolean;
 };
@@ -230,10 +258,13 @@ export type PersonalPostAccess = {
 /**
  * Whether a viewer sees a personal post on the Everyone tab: never once removed; its actor
  * always (while they are a member), unless they took it off the feed; anyone else when the actor
- * is a member who shares that kind of post and didn't take it off. (The feed query is the same
- * rule in SQL.)
+ * is a member who shares that kind of post with them (everyone, or friends and they are one),
+ * didn't take it off, and neither blocked the other (admins see past blocks). (The feed query is
+ * the same rule in SQL.)
  */
 export function seesPersonalPost(access: PersonalPostAccess): boolean {
   if (access.removed || access.hidden || !access.actorIsMember) return false;
-  return access.viewerAccountId === access.actorAccountId || access.shares;
+  if (access.viewerAccountId === access.actorAccountId) return true;
+  if (access.blocked && !access.viewerIsAdmin) return false;
+  return audienceAllows(access.audience, access.friends);
 }

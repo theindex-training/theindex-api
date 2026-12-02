@@ -11,6 +11,7 @@ import {
 } from 'typeorm';
 import { AccountEntity } from '../accounts/account.entity';
 import { FeedPostType } from './feed-post-type.enum';
+import type { FeedAudience } from './feed-rules';
 
 /**
  * One thing that happened, in the members' feed. A personal post (joined, badges, record) is about
@@ -82,8 +83,9 @@ export class FeedPostEntity {
 }
 
 /**
- * What a member shares with the others, one switch per kind of post, all off until they choose
- * (opt-in). `decidedAt` is when they last answered the feed's invitation (null: show it).
+ * What a member shares, one switch per kind of post, each `NOBODY` (the default: opt-in),
+ * `FRIENDS` or `EVERYONE` (`FeedAudience`). `decidedAt` is when they last answered the feed's
+ * invitation (null: show it).
  */
 @Entity('feed_settings')
 export class FeedSettingsEntity {
@@ -94,17 +96,17 @@ export class FeedSettingsEntity {
   @JoinColumn({ name: 'accountId' })
   account?: AccountEntity;
 
-  @Column({ type: 'boolean', default: false })
-  trainings!: boolean;
+  @Column({ type: 'varchar', length: 10, default: 'NOBODY' })
+  trainings!: FeedAudience;
 
-  @Column({ type: 'boolean', default: false })
-  badges!: boolean;
+  @Column({ type: 'varchar', length: 10, default: 'NOBODY' })
+  badges!: FeedAudience;
 
-  @Column({ type: 'boolean', default: false })
-  records!: boolean;
+  @Column({ type: 'varchar', length: 10, default: 'NOBODY' })
+  records!: FeedAudience;
 
-  @Column({ type: 'boolean', default: false })
-  joined!: boolean;
+  @Column({ type: 'varchar', length: 10, default: 'NOBODY' })
+  joined!: FeedAudience;
 
   @Column({ type: 'timestamptz', nullable: true })
   decidedAt!: Date | null;

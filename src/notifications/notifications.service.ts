@@ -175,6 +175,21 @@ export class NotificationsService {
     );
   }
 
+  /** Marks one account's notification of a type about a subject as read (what it asked is done). */
+  async resolveFor(
+    manager: EntityManager,
+    accountId: string,
+    type: NotificationType,
+    subjectId: string,
+  ): Promise<void> {
+    await manager
+      .getRepository(NotificationEntity)
+      .update(
+        { accountId, type, subjectId, readAt: IsNull() },
+        { readAt: new Date() },
+      );
+  }
+
   /** Deletes one account's notification of a type about a subject. */
   async removeFor(
     manager: EntityManager,

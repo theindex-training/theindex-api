@@ -5,7 +5,14 @@ import { TraineeBadgeEntity } from '../badges/badge.entity';
 import { bestPerPerson } from '../benchmarks/benchmark-ranking';
 import { BenchmarkResultEntity } from '../benchmarks/benchmark.entity';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
-import { FeedSettingKey, settingsFor } from './feed-rules';
+import {
+  audienceAllows,
+  FeedAudience,
+  FeedSettingKey,
+  settingsFor,
+} from './feed-rules';
+import { FriendRelation } from './friends-rules';
+import { FriendsService } from './friends.service';
 import { FeedMember, FeedScore, FeedService, People } from './feed.service';
 
 export type MemberPersonalBest = {
@@ -27,9 +34,13 @@ export type MemberView = {
   isMe: boolean;
   /** When their account was created. */
   memberSince: Date;
-  /** What they share (the switches that apply to them). */
-  shares: Partial<Record<FeedSettingKey, boolean>>;
-  /** Trainings with attendance; null unless they share their trainings (or it is the viewer). */
+  /** Who they share each kind with (the switches that apply to them). */
+  shares: Partial<Record<FeedSettingKey, FeedAudience>>;
+  /** How the viewer stands with them (friends, a request either way, blocked by the viewer). */
+  relation: FriendRelation;
+  /** Since when they and the viewer are friends; null otherwise. */
+  friendsSince: Date | null;
+  /** Trainings with attendance; null unless they share their trainings with the viewer (or it is the viewer). */
   trainings: number | null;
   /** Badges claimed; null unless they share their badges (or it is the viewer). */
   badges: number | null;
@@ -47,20 +58,27 @@ export class MembersService {
     private readonly dataSource: DataSource,
     private readonly feed: FeedService,
     private readonly photos: ProfilePhotosService,
+    private readonly friends: FriendsService,
   ) {}
 
   async member(accountId: string, memberId: string): Promise<MemberView> {
     const viewer = await this.feed.viewer(accountId);
-    const target = await this.feed.memberOf(memberId);
+    const target = await this.feed.memberOf(memberId, viewer);
     if (!target) throw new NotFoundException('Member not found');
     const m = this.dataSource.manager;
     const isMe = viewer.accountId === memberId;
     const applicable = settingsFor(target.profile);
     const shares = Object.fromEntries(
-      applicable.map((key) => [key, !!target.settings?.[key]]),
-    ) as Partial<Record<FeedSettingKey, boolean>>;
+      applicable.map((key) => [key, target.settings?.[key] ?? 'NOBODY']),
+    ) as Partial<Record<FeedSettingKey, FeedAudience>>;
+    const isFriend = viewer.friends.has(memberId);
     const sees = (key: FeedSettingKey) =>
-      applicable.includes(key) && (isMe || !!shares[key]);
+      applicable.includes(key) &&
+      (isMe || audienceAllows(shares[key], isFriend));
+    const { relation, friendsSince } = await this.friends.standing(
+      viewer,
+      memberId,
+    );
     const traineeId = target.traineeId;
     const owner =
       target.profile.kind === 'trainee'
@@ -93,6 +111,8 @@ export class MembersService {
       isMe,
       memberSince: target.account.createdAt,
       shares,
+      relation,
+      friendsSince,
       trainings,
       badges,
       personalBests: results ? bests(results) : null,

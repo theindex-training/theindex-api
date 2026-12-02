@@ -78,7 +78,7 @@ describe('FeedInteractionsService (integration)', () => {
     ];
     const admin = await account(fx, AccountRole.ADMIN);
     await feed(fx).memberJoined(fx.ds.manager, ana.id);
-    await feed(fx).updateSettings(ana.id, { joined: true });
+    await feed(fx).updateSettings(ana.id, { joined: 'EVERYONE' });
     const [post] = await fx.ds.getRepository(FeedPostEntity).find();
     return { ana, boris, chris, admin, post };
   }
@@ -177,7 +177,7 @@ describe('FeedInteractionsService (integration)', () => {
         await rejectionOf(talk(fx).react(admin.id, post.id, 'LIKE')),
       ).toBeInstanceOf(ForbiddenException);
       // Ana stops sharing: Boris can't see the post any more.
-      await feed(fx).updateSettings(ana.id, { joined: false });
+      await feed(fx).updateSettings(ana.id, { joined: 'NOBODY' });
       expect(
         await rejectionOf(talk(fx).react(boris.id, post.id, 'LIKE')),
       ).toBeInstanceOf(NotFoundException);
@@ -358,7 +358,7 @@ describe('FeedInteractionsService (integration)', () => {
           performedOn: '2026-12-02',
           loadKg: 60,
         });
-      await feed(fx).updateSettings(ana.id, { records: true });
+      await feed(fx).updateSettings(ana.id, { records: 'EVERYONE' });
       const record = (await fx.ds.getRepository(FeedPostEntity).find()).find(
         (p) => p.subjectId === result.id,
       )!;
@@ -437,7 +437,7 @@ describe('FeedInteractionsService (integration)', () => {
       const { ana, boris, post } = await world(fx);
       await talk(fx).addComment(boris.id, post.id, { body: 'Welcome!' });
       // Ana stops sharing her welcome: Boris can't see it any more.
-      await feed(fx).updateSettings(ana.id, { joined: false });
+      await feed(fx).updateSettings(ana.id, { joined: 'NOBODY' });
 
       await talk(fx).addComment(ana.id, post.id, { body: 'A private reply' });
       expect(await notes(fx, boris.id, NotificationType.FEED_COMMENTS)).toEqual(
@@ -512,10 +512,10 @@ describe('FeedInteractionsService (integration)', () => {
         member: { name: 'Ana', accountId: ana.id },
         isMe: false,
         shares: {
-          trainings: false,
-          badges: false,
-          records: false,
-          joined: true,
+          trainings: 'NOBODY',
+          badges: 'NOBODY',
+          records: 'NOBODY',
+          joined: 'EVERYONE',
         },
         trainings: null,
         badges: null,
@@ -523,7 +523,10 @@ describe('FeedInteractionsService (integration)', () => {
       });
       expect((await members.member(ana.id, ana.id)).trainings).toBe(2);
 
-      await feed(fx).updateSettings(ana.id, { trainings: true, records: true });
+      await feed(fx).updateSettings(ana.id, {
+        trainings: 'EVERYONE',
+        records: 'EVERYONE',
+      });
       const shown = await members.member(boris.id, ana.id);
       expect(shown).toMatchObject({ trainings: 2, personalBests: [] });
 
@@ -557,7 +560,7 @@ describe('FeedInteractionsService (integration)', () => {
         'JOINED',
         'TRAINING',
       ]);
-      await feed(fx).updateSettings(ana.id, { trainings: true });
+      await feed(fx).updateSettings(ana.id, { trainings: 'EVERYONE' });
       expect((await types(chris.id, ana.id)).sort()).toEqual([
         'JOINED',
         'TRAINING',

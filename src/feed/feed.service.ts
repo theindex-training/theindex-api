@@ -38,11 +38,13 @@ import {
   FeedSettingsEntity,
 } from './feed.entity';
 import {
+  audienceAllows,
   cardAttendees,
   decodeCursor,
   DEFAULT_FEED_LIMIT,
   encodeCursor,
   FEED_SETTING_KEYS,
+  FeedAudience,
   FeedCursor,
   FeedSettingKey,
   gymLocalTime,
@@ -50,13 +52,15 @@ import {
   MemberProfile,
   memberProfileOf,
   recordStanding,
+  isFeedAudience,
   retentionCutoff,
   settingsFor,
   trainingEndsAt,
   trainingPostedAt,
 } from './feed-rules';
+import { FriendshipEntity, MemberBlockEntity } from './friends.entity';
 
-export type FeedTab = 'everyone' | 'mine' | 'member';
+export type FeedTab = 'everyone' | 'friends' | 'mine' | 'member';
 
 /** Someone shown in the feed: their name (never a nickname) and photo. */
 export type FeedMember = {
@@ -165,10 +169,11 @@ export type FeedSettingsView = {
   member: boolean;
   /** The switches that apply to this member (trainers: records and joined). */
   applicable: FeedSettingKey[];
-  trainings: boolean;
-  badges: boolean;
-  records: boolean;
-  joined: boolean;
+  /** Who each kind is shared with (`NOBODY` for those that don't apply). */
+  trainings: FeedAudience;
+  badges: FeedAudience;
+  records: FeedAudience;
+  joined: FeedAudience;
   decidedAt: Date | null;
 };
 
@@ -179,6 +184,13 @@ export type Viewer = {
   profile: MemberProfile | null;
   traineeId: string | null;
   trainerId: string | null;
+  /** Their friends' accounts. */
+  friends: Set<string>;
+  /**
+   * The accounts they have a block with, either way round; empty for an admin, who sees past
+   * blocks to moderate.
+   */
+  blocks: Set<string>;
 };
 
 type BadgeRef = { traineeBadgeId: string; badgeId: string; level: number };
@@ -188,15 +200,40 @@ export const NOT_A_MEMBER_MESSAGE =
 const INVALID_CURSOR_MESSAGE = 'Invalid cursor';
 
 /** An actor who is a member: active, with the profile their role takes part as. */
-const ACTOR_IS_MEMBER = `(a.status = 'ACTIVE' AND CASE a.role
+export const ACTOR_IS_MEMBER = `(a.status = 'ACTIVE' AND CASE a.role
   WHEN 'TRAINEE' THEN a."traineeProfileId" IS NOT NULL
   WHEN 'TRAINER' THEN a."trainerProfileId" IS NOT NULL
   ELSE (a."trainerProfileId" IS NOT NULL OR a."traineeProfileId" IS NOT NULL) END)`;
-/** The actor shares this kind of post. */
-const ACTOR_SHARES = `COALESCE(CASE p.type
+/** Who the actor shares this kind of post with. */
+const ACTOR_AUDIENCE = `COALESCE(CASE p.type
   WHEN 'JOINED' THEN s.joined
   WHEN 'BADGES' THEN s.badges
-  WHEN 'RECORD' THEN s.records END, false)`;
+  WHEN 'RECORD' THEN s.records END, 'NOBODY')`;
+/** The actor shares this kind of post with the viewer: everyone, or friends and they are one. */
+const ACTOR_SHARES = `(${ACTOR_AUDIENCE} = 'EVERYONE' OR (${ACTOR_AUDIENCE} = 'FRIENDS'
+  AND p."actorAccountId" = ANY(:friendIds)))`;
+/** Neither the actor nor the viewer blocked the other (`blockIds` is empty for an admin). */
+const ACTOR_NOT_BLOCKED = `NOT (p."actorAccountId" = ANY(:blockIds))`;
+/** A trainee's member account (`acc`), as a card names them. */
+export const TRAINEE_MEMBER = (acc: string) => `${acc}.status = 'ACTIVE'
+  AND ${acc}.role IN ('TRAINEE', 'ADMIN')
+  AND (${acc}.role = 'TRAINEE' OR ${acc}."trainerProfileId" IS NULL)`;
+/**
+ * A class card the viewer's friends are on: a friend trained in it, shares their trainings with
+ * friends or everyone and didn't take themselves off it; or a friend coached it.
+ */
+const FRIEND_ON_CARD = `(EXISTS (
+    SELECT 1 FROM attendance t
+    JOIN accounts fa ON fa."traineeProfileId" = t."traineeId" AND ${TRAINEE_MEMBER('fa')}
+    JOIN feed_settings fs ON fs."accountId" = fa.id AND fs.trainings IN ('FRIENDS', 'EVERYONE')
+    WHERE t."locationId" = p."locationId" AND t."trainedAt" = p."trainedAt"
+      AND t."trainerId" = p."trainerId" AND fa.id = ANY(:friendIds)
+      AND NOT EXISTS (SELECT 1 FROM feed_post_exclusions x
+        WHERE x."postId" = p.id AND x."accountId" = fa.id))
+  OR EXISTS (
+    SELECT 1 FROM accounts ca WHERE ca."trainerProfileId" = p."trainerId"
+      AND ca.status = 'ACTIVE' AND ca.role IN ('TRAINER', 'ADMIN')
+      AND ca.id = ANY(:friendIds)))`;
 /** A record's result still exists. */
 const RESULT_EXISTS = `(p.type <> 'RECORD' OR EXISTS (
   SELECT 1 FROM benchmark_results r WHERE r.id = p."subjectId"))`;
@@ -453,10 +490,12 @@ export class FeedService {
     const viewer = await this.viewer(accountId);
     const tab = opts.member ? 'member' : (opts.tab ?? 'everyone');
     const limit = opts.limit ?? DEFAULT_FEED_LIMIT;
-    if (tab === 'mine' && !viewer.profile)
+    if ((tab === 'mine' || tab === 'friends') && !viewer.profile)
       return { posts: [], nextCursor: null };
     const member =
-      tab === 'member' ? await this.memberOf(opts.member ?? '') : undefined;
+      tab === 'member'
+        ? await this.memberOf(opts.member ?? '', viewer)
+        : undefined;
     if (tab === 'member' && !member) {
       throw new NotFoundException('Member not found');
     }
@@ -493,11 +532,13 @@ export class FeedService {
   async newCount(
     accountId: string,
     after: string,
+    tab: 'everyone' | 'friends' = 'everyone',
     now = new Date(),
   ): Promise<{ count: number }> {
     const viewer = await this.viewer(accountId);
     const cursor = parseCursor(after);
-    const count = await this.visible(viewer, 'everyone', now)
+    if (tab === 'friends' && !viewer.profile) return { count: 0 };
+    const count = await this.visible(viewer, tab, now)
       .andWhere('(p."postedAt", p.id) > (:cAt, :cId)', {
         cAt: cursor.postedAt,
         cId: cursor.id,
@@ -560,7 +601,7 @@ export class FeedService {
    */
   async updateSettings(
     accountId: string,
-    changes: Partial<Record<FeedSettingKey, boolean>>,
+    changes: Partial<Record<FeedSettingKey, FeedAudience>>,
   ): Promise<FeedSettingsView> {
     const viewer = await this.viewer(accountId);
     if (!viewer.profile) throw new ForbiddenException(NOT_A_MEMBER_MESSAGE);
@@ -570,7 +611,8 @@ export class FeedService {
       (await repo.findOne({ where: { accountId } })) ??
       repo.create({ accountId });
     for (const key of applicable) {
-      if (typeof changes[key] === 'boolean') row[key] = changes[key];
+      const value = changes[key];
+      if (isFeedAudience(value)) row[key] = value;
     }
     row.decidedAt = new Date();
     await repo.save(row);
@@ -608,12 +650,38 @@ export class FeedService {
       .findOne({ where: { id: accountId } });
     if (!account) throw new NotFoundException('Account not found');
     const profile = memberProfileOf(account);
+    const m = this.dataSource.manager;
+    const [friendships, blocks] = await Promise.all([
+      m.find(FriendshipEntity, {
+        where: [{ accountA: accountId }, { accountB: accountId }],
+      }),
+      account.role === AccountRole.ADMIN
+        ? ([] as MemberBlockEntity[])
+        : m.find(MemberBlockEntity, {
+            where: [
+              { blockerAccountId: accountId },
+              { blockedAccountId: accountId },
+            ],
+          }),
+    ]);
     return {
       accountId,
       role: account.role,
       profile,
       traineeId: profile?.kind === 'trainee' ? profile.id : null,
       trainerId: profile?.kind === 'trainer' ? profile.id : null,
+      friends: new Set(
+        friendships.map((f) =>
+          f.accountA === accountId ? f.accountB : f.accountA,
+        ),
+      ),
+      blocks: new Set(
+        blocks.map((b) =>
+          b.blockerAccountId === accountId
+            ? b.blockedAccountId
+            : b.blockerAccountId,
+        ),
+      ),
     };
   }
 
@@ -633,9 +701,16 @@ export class FeedService {
     throw new NotFoundException('Post not found');
   }
 
-  /** A member's account and what the member tab needs of them; null when it isn't a member. */
-  async memberOf(accountId: string): Promise<MemberTarget | null> {
+  /**
+   * A member's account and what the member tab needs of them; null when it isn't a member, or
+   * when they and the viewer blocked one another (admins see past blocks).
+   */
+  async memberOf(
+    accountId: string,
+    viewer: Viewer,
+  ): Promise<MemberTarget | null> {
     if (!UUID_PATTERN.test(accountId)) return null;
+    if (viewer.blocks.has(accountId)) return null;
     const account = await this.dataSource
       .getRepository(AccountEntity)
       .findOne({ where: { id: accountId } });
@@ -648,7 +723,9 @@ export class FeedService {
       account,
       profile,
       traineeId: profile.kind === 'trainee' ? profile.id : null,
-      sharesTrainings: profile.kind === 'trainee' && !!settings?.trainings,
+      sharesTrainings:
+        profile.kind === 'trainee' &&
+        audienceAllows(settings?.trainings, viewer.friends.has(accountId)),
       settings,
     };
   }
@@ -679,13 +756,22 @@ export class FeedService {
         viewer: viewer.accountId,
         traineeId: viewer.traineeId,
         trainerId: viewer.trainerId,
+        friendIds: [...viewer.friends],
+        blockIds: [...viewer.blocks],
       });
-    if (tab === 'everyone' || tab === 'member') {
+    if (tab === 'everyone' || tab === 'member' || tab === 'friends') {
       qb.andWhere(
         `((p.type = 'TRAINING' AND ${classAttendance()})
           OR (p.type <> 'TRAINING' AND p."hiddenAt" IS NULL AND ${ACTOR_IS_MEMBER}
               AND ${RESULT_EXISTS}
-              AND (p."actorAccountId" = :viewer OR ${ACTOR_SHARES})))`,
+              AND (p."actorAccountId" = :viewer
+                OR (${ACTOR_SHARES} AND ${ACTOR_NOT_BLOCKED}))))`,
+      );
+    }
+    if (tab === 'friends') {
+      qb.andWhere(
+        `((p.type <> 'TRAINING' AND p."actorAccountId" = ANY(:friendIds))
+          OR (p.type = 'TRAINING' AND ${FRIEND_ON_CARD}))`,
       );
     }
     if (tab === 'member' && member) {
@@ -784,7 +870,7 @@ export class FeedService {
     }
 
     const trainings = ordered.filter((p) => p.type === FeedPostType.TRAINING);
-    const classes = await this.classes(m, trainings, people);
+    const classes = await this.classes(m, trainings, people, viewer);
     const badges = await this.badgeViews(
       m,
       ordered.filter((p) => p.type === FeedPostType.BADGES),
@@ -904,12 +990,15 @@ export class FeedService {
     people: People,
   ) {
     const ids = posts.map((p) => p.id);
+    // Reactions and comments of members the viewer has a block with are left out for them.
+    const blocked = [...viewer.blocks];
     const [reactionRows, mineRows, commentRows, latestRows, reportRows] =
       await Promise.all([
         m.query<{ postId: string; type: string; count: string }[]>(
           `SELECT "postId", type, count(*) AS count FROM feed_reactions
-           WHERE "postId" = ANY($1) GROUP BY "postId", type`,
-          [ids],
+           WHERE "postId" = ANY($1) AND NOT ("accountId" = ANY($2))
+           GROUP BY "postId", type`,
+          [ids, blocked],
         ),
         m.query<{ postId: string; type: string }[]>(
           `SELECT "postId", type FROM feed_reactions
@@ -918,8 +1007,9 @@ export class FeedService {
         ),
         m.query<{ postId: string; count: string }[]>(
           `SELECT c."postId", count(*) AS count FROM feed_comments c
-           WHERE c."postId" = ANY($1) AND ${COMMENT_SHOWN} GROUP BY c."postId"`,
-          [ids],
+           WHERE c."postId" = ANY($1) AND ${COMMENT_SHOWN}
+             AND NOT (c."accountId" = ANY($2)) GROUP BY c."postId"`,
+          [ids, blocked],
         ),
         m.query<
           {
@@ -935,8 +1025,9 @@ export class FeedService {
            FROM feed_comments c
            WHERE c."postId" = ANY($1) AND c."deletedAt" IS NULL
              AND c."removedAt" IS NULL AND ${COMMENT_PARENT_SHOWN}
+             AND NOT (c."accountId" = ANY($2))
            ORDER BY c."postId", c."createdAt" DESC, c.id DESC`,
-          [ids],
+          [ids, blocked],
         ),
         viewer.role === AccountRole.ADMIN
           ? m.query<{ postId: string; count: string }[]>(
@@ -993,6 +1084,7 @@ export class FeedService {
     m: EntityManager,
     posts: FeedPostEntity[],
     people: People,
+    viewer: Viewer,
   ) {
     const result = new Map<
       string,
@@ -1001,6 +1093,7 @@ export class FeedService {
           traineeId: string;
           accountId: string | null;
           shares: boolean;
+          blocked: boolean;
           excluded: boolean;
         }[];
         gym: { id: string; name: string };
@@ -1015,19 +1108,18 @@ export class FeedService {
         postId: string;
         traineeId: string;
         accountId: string | null;
-        shares: boolean;
+        audience: FeedAudience;
         excluded: boolean;
       }[]
     >(
       `SELECT DISTINCT p.id AS "postId", t."traineeId",
-         acc.id AS "accountId", COALESCE(st.trainings, false) AS shares,
+         acc.id AS "accountId", COALESCE(st.trainings, 'NOBODY') AS audience,
          (ex."postId" IS NOT NULL) AS excluded
        FROM feed_posts p
        JOIN attendance t ON t."locationId" = p."locationId"
          AND t."trainedAt" = p."trainedAt" AND t."trainerId" = p."trainerId"
        LEFT JOIN accounts acc ON acc."traineeProfileId" = t."traineeId"
-         AND acc.status = 'ACTIVE' AND acc.role IN ('TRAINEE', 'ADMIN')
-         AND (acc.role = 'TRAINEE' OR acc."trainerProfileId" IS NULL)
+         AND ${TRAINEE_MEMBER('acc')}
        LEFT JOIN feed_settings st ON st."accountId" = acc.id
        LEFT JOIN feed_post_exclusions ex ON ex."postId" = p.id
          AND ex."accountId" = acc.id
@@ -1065,7 +1157,10 @@ export class FeedService {
         .map((r) => ({
           traineeId: r.traineeId,
           accountId: r.accountId,
-          shares: r.shares,
+          shares:
+            !!r.accountId &&
+            audienceAllows(r.audience, viewer.friends.has(r.accountId)),
+          blocked: !!r.accountId && viewer.blocks.has(r.accountId),
           excluded: r.excluded,
         }));
       for (const a of attendees)
@@ -1324,14 +1419,14 @@ function settingsView(
   row: FeedSettingsEntity | null,
 ): FeedSettingsView {
   const applicable = profile ? settingsFor(profile) : [];
-  const value = (key: FeedSettingKey) =>
-    applicable.includes(key) && !!row?.[key];
+  const value = (key: FeedSettingKey): FeedAudience =>
+    applicable.includes(key) && row?.[key] ? row[key] : 'NOBODY';
   return {
     member: !!profile,
     applicable,
     ...(Object.fromEntries(
       FEED_SETTING_KEYS.map((k) => [k, value(k)]),
-    ) as Record<FeedSettingKey, boolean>),
+    ) as Record<FeedSettingKey, FeedAudience>),
     decidedAt: row?.decidedAt ?? null,
   };
 }
