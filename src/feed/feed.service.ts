@@ -916,7 +916,10 @@ export class FeedService {
             startsAt: post.trainedAt!,
             endsAt: new Date(post.params.endsAt as string),
             workoutTitle: card.workoutTitle,
-            coach: people.trainer(post.trainerId!, card.coachAccountId),
+            coach: coachView(
+              people.trainer(post.trainerId!, card.coachAccountId),
+              viewer,
+            ),
             participants: shown.map((a) =>
               people.trainee(a.traineeId, a.accountId),
             ),
@@ -1412,6 +1415,16 @@ export class People {
   trainer(id: string, accountId: string | null): FeedMember {
     return this.member({ kind: 'trainer', id }, accountId);
   }
+}
+
+/**
+ * A class's coach as the viewer sees them: across a block, only the name (the schedule names who
+ * leads every class), with no link to their page (404 for them) and no photo.
+ */
+function coachView(coach: FeedMember, viewer: Viewer): FeedMember {
+  return coach.accountId && viewer.blocks.has(coach.accountId)
+    ? { ...coach, accountId: null, photoUrl: null }
+    : coach;
 }
 
 function settingsView(

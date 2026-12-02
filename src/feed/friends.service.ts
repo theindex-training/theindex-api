@@ -359,6 +359,8 @@ export class FriendsService {
     await this.target(viewer, targetId);
     return this.dataSource.transaction(async (m) => {
       await lockPair(m, accountId, targetId);
+      // Again under the lock: a block may have committed since `target()` looked.
+      await assertNoBlock(m, accountId, targetId);
       if (await this.areFriends(m, accountId, targetId)) {
         throw new ConflictException('You are already friends');
       }
@@ -443,6 +445,7 @@ export class FriendsService {
     await this.target(viewer, fromId);
     return this.dataSource.transaction(async (m) => {
       await lockPair(m, accountId, fromId);
+      await assertNoBlock(m, accountId, fromId);
       await this.pendingFrom(m, fromId, accountId);
       await this.befriend(m, fromId, accountId);
       return { relation: 'FRIENDS' as const };
@@ -712,6 +715,21 @@ export class FriendsService {
   private async nameOf(m: EntityManager, accountId: string): Promise<string> {
     return (await this.members(m, [accountId])).get(accountId)?.name ?? '';
   }
+}
+
+/** Neither member blocked the other, read in the transaction (after `lockPair`); 404 otherwise. */
+async function assertNoBlock(
+  m: EntityManager,
+  x: string,
+  y: string,
+): Promise<void> {
+  const blocked = await m.count(MemberBlockEntity, {
+    where: [
+      { blockerAccountId: x, blockedAccountId: y },
+      { blockerAccountId: y, blockedAccountId: x },
+    ],
+  });
+  if (blocked) throw new NotFoundException(MEMBER_NOT_FOUND);
 }
 
 /** One change between two members at a time (two requests crossing, a block meanwhile). */

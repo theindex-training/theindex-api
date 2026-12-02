@@ -476,6 +476,72 @@ describe('FriendsService (integration)', () => {
         'NONE',
       );
     });
+
+    it('FR-11 a request waiting on the pair lock is refused once a block commits meanwhile (Codex review)', async () => {
+      const fx = fixtures();
+      const { ana, boris } = await world(fx);
+      const [a, b] =
+        ana.id < boris.id ? [ana.id, boris.id] : [boris.id, ana.id];
+
+      // Ana's block holds the pair's lock and isn't committed yet, so Boris's request gets past its
+      // first check and waits for the lock.
+      const holder = fx.ds.createQueryRunner();
+      await holder.connect();
+      await holder.startTransaction();
+      await holder.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `friends:${a}:${b}`,
+      ]);
+      await holder.query(
+        `INSERT INTO member_blocks ("blockerAccountId", "blockedAccountId") VALUES ($1, $2)`,
+        [ana.id, boris.id],
+      );
+      const asked = rejectionOf(friends(fx).request(boris.id, ana.id));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await holder.commitTransaction();
+      await holder.release();
+
+      expect(await asked).toBeInstanceOf(NotFoundException);
+      expect(await fx.ds.query('SELECT 1 FROM friend_requests')).toHaveLength(
+        0,
+      );
+      expect(await notes(fx, ana.id, NotificationType.FRIEND_REQUEST)).toEqual(
+        [],
+      );
+    });
+
+    it('FR-12 a class card keeps a blocked coach’s name, without their page or photo (Codex review)', async () => {
+      const fx = fixtures();
+      const { ana, boris } = await world(fx);
+      const [coach, gym] = await Promise.all([
+        fx.trainer('Coach Petar'),
+        fx.location('Lozenets'),
+      ]);
+      const coachAccount = await account(fx, AccountRole.TRAINER, {
+        trainerProfileId: coach.id,
+      });
+      await fx.attendance.createBatch({
+        traineeIds: [ana.profile.id, boris.profile.id],
+        trainerId: coach.id,
+        locationId: gym.id,
+        trainedAt: CLASSES[2],
+      });
+      await friends(fx).block(ana.id, coachAccount.id);
+
+      // The schedule names who leads every class, so the name stays; the link to their page
+      // (404 across the block) and their photo don't.
+      const [asAna] = (await feed(fx).feed(ana.id)).posts;
+      expect(asAna.training!.coach).toEqual({
+        accountId: null,
+        name: 'Coach Petar',
+        photoUrl: null,
+        profileType: 'TRAINER',
+      });
+      const [asBoris] = (await feed(fx).feed(boris.id)).posts;
+      expect(asBoris.training!.coach.accountId).toBe(coachAccount.id);
+      // The block holds the other way round too.
+      const [asCoach] = (await feed(fx).feed(coachAccount.id)).posts;
+      expect(asCoach.training!.participants.map((p) => p.name)).toEqual([]);
+    });
   });
 
   describe('directory and suggestions', () => {
