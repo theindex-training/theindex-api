@@ -69,12 +69,12 @@ describe('Feed (e2e)', () => {
     });
 
     const settings = await get('/api/feed/settings', anaToken).expect(200);
-    expect(settings.body).toMatchObject({ member: true, trainings: false });
+    expect(settings.body).toMatchObject({ member: true, trainings: 'NOBODY' });
     await c
       .http()
       .put('/api/feed/settings')
       .set('Authorization', `Bearer ${anaToken}`)
-      .send({ trainings: true })
+      .send({ trainings: 'EVERYONE' })
       .expect(200);
     // Unknown fields are refused.
     await c
@@ -198,5 +198,83 @@ describe('Feed (e2e)', () => {
     await as(anaToken)
       .get(`/api/feed?member=${String(jwtPayload(anaToken).sub)}`)
       .expect(200);
+  });
+
+  it('FR-01 FR-04 FR-05 FR-08 friends over HTTP: ask, accept, share with friends, block', async () => {
+    const c = ctx();
+    const [ana, boris] = await Promise.all([
+      c.trainee('Ana'),
+      c.trainee('Boris'),
+    ]);
+    const admin = await c.loginAsAdmin();
+    const anaToken = await c.provisionAndLogin('trainee', ana.id);
+    const borisToken = await c.provisionAndLogin('trainee', boris.id);
+    const anaId = String(jwtPayload(anaToken).sub);
+    const borisId = String(jwtPayload(borisToken).sub);
+    const as = (token: string) => ({
+      get: (path: string) =>
+        c.http().get(path).set('Authorization', `Bearer ${token}`),
+      post: (path: string, body: object = {}) =>
+        c.http().post(path).set('Authorization', `Bearer ${token}`).send(body),
+      put: (path: string, body: object = {}) =>
+        c.http().put(path).set('Authorization', `Bearer ${token}`).send(body),
+      delete: (path: string) =>
+        c.http().delete(path).set('Authorization', `Bearer ${token}`),
+    });
+
+    // An admin without a profile has no friends.
+    await as(admin).get('/api/friends').expect(403);
+    await as(anaToken)
+      .post('/api/friends/requests', { accountId: 'x' })
+      .expect(400);
+    await as(anaToken)
+      .put('/api/feed/settings', { joined: 'SOME' })
+      .expect(400);
+
+    await as(anaToken)
+      .put('/api/feed/settings', { records: 'FRIENDS', joined: 'FRIENDS' })
+      .expect(200);
+    const directory = await as(borisToken)
+      .get('/api/friends/directory?q=an')
+      .expect(200);
+    expect(directory.body).toMatchObject({
+      total: 1,
+      rows: [{ member: { name: 'Ana', accountId: anaId }, relation: 'NONE' }],
+    });
+
+    const asked = await as(borisToken)
+      .post('/api/friends/requests', { accountId: anaId })
+      .expect(200);
+    expect(asked.body).toEqual({ relation: 'REQUEST_SENT' });
+    expect(
+      (await as(anaToken).get('/api/friends/requests/count').expect(200)).body,
+    ).toEqual({ incoming: 1 });
+    await as(anaToken)
+      .post(`/api/friends/requests/${borisId}/accept`)
+      .expect(200);
+    const overview = await as(borisToken).get('/api/friends').expect(200);
+    expect(overview.body).toMatchObject({
+      friends: [{ member: { name: 'Ana' } }],
+      incoming: [],
+      outgoing: [],
+    });
+    const page = await as(borisToken).get(`/api/members/${anaId}`).expect(200);
+    expect(page.body).toMatchObject({
+      relation: 'FRIENDS',
+      shares: { records: 'FRIENDS' },
+      personalBests: [],
+    });
+    await as(borisToken).get('/api/feed?tab=friends').expect(200);
+    await as(borisToken)
+      .get('/api/feed/new-count?after=x&tab=friends')
+      .expect(400);
+
+    await as(anaToken).put(`/api/friends/blocks/${borisId}`).expect(200);
+    await as(borisToken).get(`/api/members/${anaId}`).expect(404);
+    expect(
+      (await as(anaToken).get('/api/friends/blocks').expect(200)).body,
+    ).toMatchObject([{ member: { name: 'Boris' } }]);
+    await as(anaToken).delete(`/api/friends/blocks/${borisId}`).expect(200);
+    await as(borisToken).delete(`/api/friends/${anaId}`).expect(404);
   });
 });

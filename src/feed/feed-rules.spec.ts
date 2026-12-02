@@ -11,6 +11,7 @@ import {
   recordStanding,
   retentionCutoff,
   seesPersonalPost,
+  audienceAllows,
   settingsFor,
   trainingEndsAt,
   trainingPostedAt,
@@ -219,6 +220,15 @@ describe('cardAttendees (FD-U08)', () => {
     expect(other.includesMe).toBe(false);
   });
 
+  it('a sharer the viewer has a block with is counted, not named (FR-U02)', () => {
+    const seen = cardAttendees(
+      [{ ...a('t1', 'a1', true), blocked: true }, a('t2', 'a2', true)],
+      'me',
+    );
+    expect(seen.shown.map((x) => x.traineeId)).toEqual(['t2']);
+    expect(seen.othersCount).toBe(1);
+  });
+
   it('a viewer who took themselves off the card is counted, not shown', () => {
     const seen = cardAttendees([a('me', 'a9', true, true)], 'me');
     expect(seen).toEqual({ shown: [], othersCount: 1, includesMe: false });
@@ -230,15 +240,35 @@ describe('seesPersonalPost (FD-U09)', () => {
     viewerAccountId: 'v',
     actorAccountId: 'x',
     actorIsMember: true,
-    shares: false,
+    audience: 'NOBODY' as const,
+    friends: false,
+    blocked: false,
+    viewerIsAdmin: false,
     hidden: false,
     removed: false,
   };
 
-  it('others see it only while the actor shares that kind; the actor always', () => {
+  it('others see it only while the actor shares that kind with them; the actor always', () => {
     expect(seesPersonalPost(base)).toBe(false);
-    expect(seesPersonalPost({ ...base, shares: true })).toBe(true);
+    expect(seesPersonalPost({ ...base, audience: 'EVERYONE' })).toBe(true);
     expect(seesPersonalPost({ ...base, viewerAccountId: 'x' })).toBe(true);
+  });
+
+  it('friends-only sharing reaches friends, and nobody else', () => {
+    expect(seesPersonalPost({ ...base, audience: 'FRIENDS' })).toBe(false);
+    expect(
+      seesPersonalPost({ ...base, audience: 'FRIENDS', friends: true }),
+    ).toBe(true);
+    // Being friends never shows what isn't shared at all (opt-in).
+    expect(seesPersonalPost({ ...base, friends: true })).toBe(false);
+  });
+
+  it('a block hides it either way, except from admins (they moderate)', () => {
+    const shared = { ...base, audience: 'EVERYONE' as const, friends: true };
+    expect(seesPersonalPost({ ...shared, blocked: true })).toBe(false);
+    expect(
+      seesPersonalPost({ ...shared, blocked: true, viewerIsAdmin: true }),
+    ).toBe(true);
   });
 
   it('nobody sees it removed, taken off the feed, or once the actor is no member', () => {
@@ -247,9 +277,19 @@ describe('seesPersonalPost (FD-U09)', () => {
       { hidden: true },
       { actorIsMember: false },
     ]) {
-      expect(seesPersonalPost({ ...base, shares: true, ...change })).toBe(
-        false,
-      );
+      expect(
+        seesPersonalPost({ ...base, audience: 'EVERYONE', ...change }),
+      ).toBe(false);
     }
+  });
+});
+
+describe('audienceAllows (FR-U01)', () => {
+  it('everyone always, friends only for friends, nobody never', () => {
+    expect(audienceAllows('EVERYONE', false)).toBe(true);
+    expect(audienceAllows('FRIENDS', true)).toBe(true);
+    expect(audienceAllows('FRIENDS', false)).toBe(false);
+    expect(audienceAllows('NOBODY', true)).toBe(false);
+    expect(audienceAllows(null, true)).toBe(false);
   });
 });

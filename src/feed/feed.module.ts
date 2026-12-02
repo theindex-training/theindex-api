@@ -37,12 +37,20 @@ import {
 } from './feed.entity';
 import { FeedInteractionsService } from './feed-interactions.service';
 import { FeedService } from './feed.service';
+import {
+  FriendRequestEntity,
+  FriendshipEntity,
+  FriendSuggestionDismissalEntity,
+  MemberBlockEntity,
+} from './friends.entity';
+import { FriendsController } from './friends.controller';
+import { FriendsService } from './friends.service';
 import { MembersController } from './members.controller';
 import { MembersService } from './members.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 
 /**
- * The members' feed, its reactions, comments and reports, and members' pages. Its producers are
+ * The members' feed, its reactions, comments and reports, members' pages and friends. Its producers are
  * called by attendance, accounts, badges and benchmark results inside their transactions, so this
  * module imports none of them.
  */
@@ -55,6 +63,10 @@ import { NotificationsModule } from '../notifications/notifications.module';
       FeedReactionEntity,
       FeedCommentEntity,
       FeedReportEntity,
+      FriendshipEntity,
+      FriendRequestEntity,
+      MemberBlockEntity,
+      FriendSuggestionDismissalEntity,
       // What posts are read from (their tables exist wherever the feed is used, tests included).
       AccountEntity,
       AttendanceEntity,
@@ -76,10 +88,11 @@ import { NotificationsModule } from '../notifications/notifications.module';
     MediaModule,
     NotificationsModule,
   ],
-  controllers: [FeedController, MembersController],
+  controllers: [FeedController, MembersController, FriendsController],
   providers: [
     FeedService,
     FeedInteractionsService,
+    FriendsService,
     MembersService,
     FeedCronService,
   ],

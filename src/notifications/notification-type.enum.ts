@@ -52,6 +52,15 @@ export enum NotificationType {
    * reports are dismissed.
    */
   FEED_REPORTED = 'FEED_REPORTED',
+  /**
+   * A member: another member asked them to be friends (subject: the asker's account): `{ name }`.
+   * Read once they answer; deleted when the request is withdrawn or either blocks the other.
+   */
+  FRIEND_REQUEST = 'FRIEND_REQUEST',
+  /**
+   * A member: someone accepted their friend request (subject: that member's account): `{ name }`.
+   */
+  FRIEND_ACCEPTED = 'FRIEND_ACCEPTED',
 }
 
 /** The types about earned badges, read once the badges are claimed and removed with them. */

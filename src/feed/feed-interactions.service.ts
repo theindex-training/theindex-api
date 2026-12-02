@@ -43,6 +43,7 @@ import {
   Viewer,
 } from './feed.service';
 import { AccountEntity } from '../accounts/account.entity';
+import { MemberBlockEntity } from './friends.entity';
 
 /** A comment as a post's page shows it. */
 export type FeedCommentView = {
@@ -56,6 +57,8 @@ export type FeedCommentView = {
   editedAt: Date | null;
   deleted: boolean;
   removed: boolean;
+  /** From a member the reader has a block with: shown only as a placeholder (it has replies). */
+  unavailable: boolean;
   /** Admins: reports waiting on it; null for everyone else. */
   reportCount: number | null;
   can: { edit: boolean; delete: boolean; remove: boolean; report: boolean };
@@ -105,7 +108,7 @@ export class FeedInteractionsService {
       );
       await this.notifyReactions(m, post, accountId, !before);
     });
-    return this.summary(postId, accountId);
+    return this.summary(postId, viewer);
   }
 
   /** Takes the member's reaction back. */
@@ -116,7 +119,7 @@ export class FeedInteractionsService {
       await m.delete(FeedReactionEntity, { postId, accountId });
       await this.notifyReactions(m, post, accountId, false);
     });
-    return this.summary(postId, accountId);
+    return this.summary(postId, viewer);
   }
 
   /** Who reacted to a post, newest first (anyone who can see it). */
@@ -127,10 +130,12 @@ export class FeedInteractionsService {
     const viewer = await this.feed.viewer(accountId);
     await this.feed.visiblePost(viewer, postId);
     const m = this.dataSource.manager;
-    const rows = await m.find(FeedReactionEntity, {
-      where: { postId },
-      order: { createdAt: 'DESC' },
-    });
+    const rows = (
+      await m.find(FeedReactionEntity, {
+        where: { postId },
+        order: { createdAt: 'DESC' },
+      })
+    ).filter((r) => !viewer.blocks.has(r.accountId));
     const profiles = await authorProfiles(
       m,
       rows.map((r) => r.accountId),
@@ -179,7 +184,7 @@ export class FeedInteractionsService {
         parent = await m.findOne(FeedCommentEntity, {
           where: { id: input.parentId, postId },
         });
-        if (!parent || isGone(parent)) {
+        if (!parent || isGone(parent) || viewer.blocks.has(parent.accountId)) {
           throw new BadRequestException('That comment is no longer there');
         }
         if (parent.parentId) {
@@ -298,7 +303,9 @@ export class FeedInteractionsService {
     if (comment.accountId === accountId) {
       throw new ConflictException('You can’t report your own comment');
     }
-    if (isGone(comment)) throw new NotFoundException(COMMENT_NOT_FOUND);
+    if (isGone(comment) || viewer.blocks.has(comment.accountId)) {
+      throw new NotFoundException(COMMENT_NOT_FOUND);
+    }
     const post = await this.dataSource
       .getRepository(FeedPostEntity)
       .findOneOrFail({ where: { id: comment.postId } });
@@ -331,17 +338,21 @@ export class FeedInteractionsService {
     return viewer;
   }
 
+  /** A post's reactions as the viewer sees them (without those of members they have a block with). */
   private async summary(
     postId: string,
-    accountId: string,
+    viewer: Viewer,
   ): Promise<ReactionSummary> {
     const m = this.dataSource.manager;
     const [rows, mine] = await Promise.all([
       m.query<{ type: string; count: string }[]>(
-        `SELECT type, count(*) AS count FROM feed_reactions WHERE "postId" = $1 GROUP BY type`,
-        [postId],
+        `SELECT type, count(*) AS count FROM feed_reactions
+         WHERE "postId" = $1 AND NOT ("accountId" = ANY($2)) GROUP BY type`,
+        [postId, [...viewer.blocks]],
       ),
-      m.findOne(FeedReactionEntity, { where: { postId, accountId } }),
+      m.findOne(FeedReactionEntity, {
+        where: { postId, accountId: viewer.accountId },
+      }),
     ]);
     return reactionSummary(
       rows.map((r) => ({ type: r.type, count: Number(r.count) })),
@@ -370,7 +381,9 @@ export class FeedInteractionsService {
   ): Promise<FeedCommentView[]> {
     const m = this.dataSource.manager;
     const rows = await m.find(FeedCommentEntity, { where: { postId } });
-    const threaded = commentThread(rows);
+    const unavailable = (c: FeedCommentEntity) =>
+      viewer.blocks.has(c.accountId);
+    const threaded = commentThread(rows, unavailable);
     const shown = threaded.flatMap((c) => [c, ...c.replies]);
     const profiles = await authorProfiles(
       m,
@@ -390,7 +403,8 @@ export class FeedInteractionsService {
       : null;
 
     const view = (c: FeedCommentEntity): Omit<FeedCommentView, 'replies'> => {
-      const gone = isGone(c);
+      const hidden = !isGone(c) && unavailable(c);
+      const gone = isGone(c) || hidden;
       const profile = profiles.get(c.accountId);
       const own = c.accountId === viewer.accountId;
       return {
@@ -402,6 +416,7 @@ export class FeedInteractionsService {
         editedAt: gone ? null : c.editedAt,
         deleted: !!c.deletedAt,
         removed: !!c.removedAt,
+        unavailable: hidden,
         reportCount: reports
           ? Number(reports.find((r) => r.commentId === c.id)?.count ?? 0)
           : null,
@@ -556,7 +571,9 @@ export class FeedInteractionsService {
       ...new Set(earlier.filter((c) => !isGone(c)).map((c) => c.accountId)),
     ];
     for (const [recipient, relation] of recipients) {
-      // Never to someone who can no longer see the post: the notification quotes the comment.
+      // Never to someone who can no longer see the post (the notification quotes the comment),
+      // nor to someone who has a block with the commenter.
+      if (await this.blockedBetween(m, recipient, comment.accountId)) continue;
       if (!(await this.canSee(recipient, post.id))) continue;
       await this.notifications.upsertFor(
         m,
@@ -572,6 +589,20 @@ export class FeedInteractionsService {
         },
       );
     }
+  }
+
+  /** One of the two blocked the other (admins included: a block holds for a notification). */
+  private async blockedBetween(
+    m: EntityManager,
+    x: string,
+    y: string,
+  ): Promise<boolean> {
+    return !!(await m.count(MemberBlockEntity, {
+      where: [
+        { blockerAccountId: x, blockedAccountId: y },
+        { blockerAccountId: y, blockedAccountId: x },
+      ],
+    }));
   }
 
   /** Whether the account can see the post now (it may have been hidden or stopped sharing). */

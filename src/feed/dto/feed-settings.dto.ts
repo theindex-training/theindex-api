@@ -1,29 +1,43 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsOptional } from 'class-validator';
+import { IsIn, IsOptional } from 'class-validator';
+import { FEED_AUDIENCES, type FeedAudience } from '../feed-rules';
 
 /**
- * What a member shares with the others. Switches left out keep their value; those that don't
- * apply (a trainer's trainings and badges) are ignored. Any save, an empty one included ("Not
- * now"), records that the member answered the feed's invitation.
+ * Who a member shares each kind of post with: `NOBODY`, `FRIENDS` or `EVERYONE`. Switches left
+ * out keep their value; those that don't apply (a trainer's trainings and badges) are ignored.
+ * Any save, an empty one included ("Not now"), records that the member answered the feed's
+ * invitation.
  */
 export class UpdateFeedSettingsDto {
-  @ApiPropertyOptional({ description: 'The classes they attended.' })
+  @ApiPropertyOptional({
+    enum: FEED_AUDIENCES,
+    description: 'The classes they attended.',
+  })
   @IsOptional()
-  @IsBoolean()
-  trainings?: boolean;
+  @IsIn(FEED_AUDIENCES)
+  trainings?: FeedAudience;
 
-  @ApiPropertyOptional({ description: 'The badges they claim.' })
+  @ApiPropertyOptional({
+    enum: FEED_AUDIENCES,
+    description: 'The badges they claim.',
+  })
   @IsOptional()
-  @IsBoolean()
-  badges?: boolean;
+  @IsIn(FEED_AUDIENCES)
+  badges?: FeedAudience;
 
-  @ApiPropertyOptional({ description: 'Their personal bests.' })
+  @ApiPropertyOptional({
+    enum: FEED_AUDIENCES,
+    description: 'Their personal bests.',
+  })
   @IsOptional()
-  @IsBoolean()
-  records?: boolean;
+  @IsIn(FEED_AUDIENCES)
+  records?: FeedAudience;
 
-  @ApiPropertyOptional({ description: 'That they joined.' })
+  @ApiPropertyOptional({
+    enum: FEED_AUDIENCES,
+    description: 'That they joined.',
+  })
   @IsOptional()
-  @IsBoolean()
-  joined?: boolean;
+  @IsIn(FEED_AUDIENCES)
+  joined?: FeedAudience;
 }

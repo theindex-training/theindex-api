@@ -55,7 +55,7 @@ export class FeedController {
     @Req() req: AuthenticatedRequest,
     @Query() query: FeedNewCountQueryDto,
   ) {
-    return this.service.newCount(req.user.sub, query.after);
+    return this.service.newCount(req.user.sub, query.after, query.tab);
   }
 
   @Get('settings')

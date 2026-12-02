@@ -146,6 +146,22 @@ const MATRIX: Row[] = [
     postId: RANDOM_RESULT_ID,
   }),
   r('GET /members/:accountId', ALLOW, ALLOW, ALLOW),
+  // Friends: members only (the seeded admin has no profile); anyone may ask the request count.
+  r('GET /friends', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('GET /friends/requests/count', ALLOW, ALLOW, ALLOW),
+  r('GET /friends/directory', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('GET /friends/suggestions', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('POST /friends/suggestions/:accountId/dismiss', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('POST /friends/requests', NOT_A_MEMBER, ALLOW, ALLOW, {
+    accountId: RANDOM_RESULT_ID,
+  }),
+  r('DELETE /friends/requests/:accountId', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('POST /friends/requests/:accountId/accept', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('POST /friends/requests/:accountId/decline', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('GET /friends/blocks', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('PUT /friends/blocks/:accountId', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('DELETE /friends/blocks/:accountId', NOT_A_MEMBER, ALLOW, ALLOW),
+  r('DELETE /friends/:accountId', NOT_A_MEMBER, ALLOW, ALLOW),
   // Badges: a trainee's own; staff read a trainee's.
   r('GET /badges/me', GUARD, GUARD, ALLOW),
   r('POST /badges/me/claim-all', GUARD, GUARD, ALLOW),

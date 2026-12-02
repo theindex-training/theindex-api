@@ -15,14 +15,14 @@ import { DEFAULT_FEED_LIMIT, MAX_FEED_LIMIT } from '../feed-rules';
 /** A page of `GET /api/feed`, newest first. */
 export class FeedQueryDto {
   @ApiPropertyOptional({
-    enum: ['everyone', 'mine'],
+    enum: ['everyone', 'friends', 'mine'],
     default: 'everyone',
     description:
-      'everyone: what the viewer may see; mine: the posts about the viewer, hidden ones too.',
+      "everyone: what the viewer may see; friends: what of it is about the viewer's friends; mine: the posts about the viewer, hidden ones too.",
   })
   @IsOptional()
-  @IsIn(['everyone', 'mine'])
-  tab?: 'everyone' | 'mine';
+  @IsIn(['everyone', 'friends', 'mine'])
+  tab?: 'everyone' | 'friends' | 'mine';
 
   @ApiPropertyOptional({
     description:
@@ -59,4 +59,9 @@ export class FeedNewCountQueryDto {
   @IsString()
   @MaxLength(200)
   after!: string;
+
+  @ApiPropertyOptional({ enum: ['everyone', 'friends'], default: 'everyone' })
+  @IsOptional()
+  @IsIn(['everyone', 'friends'])
+  tab?: 'everyone' | 'friends';
 }

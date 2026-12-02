@@ -152,7 +152,7 @@ describe('FeedService (integration)', () => {
         locationId: gym.id,
         trainedAt: CLASS_START,
       });
-      await share(fx, ana.account.id, { trainings: true });
+      await share(fx, ana.account.id, { trainings: 'EVERYONE' });
       freezeTime(AFTER_CLASS);
 
       const asBoris = (await feed(fx).feed(boris.account.id)).posts[0]
@@ -244,7 +244,7 @@ describe('FeedService (integration)', () => {
       const { coach, gym, ana, boris } = await world(fx);
       freezeTime(DURING_CLASS);
       await fx.attend(ana.profile.id, coach.id, gym.id, CLASS_START);
-      await share(fx, ana.account.id, { trainings: true });
+      await share(fx, ana.account.id, { trainings: 'EVERYONE' });
       freezeTime(AFTER_CLASS);
       const [card] = await posts(fx);
 
@@ -300,7 +300,7 @@ describe('FeedService (integration)', () => {
       expect((await feed(fx).feed(waiting.id)).posts).toHaveLength(1);
       expect((await feed(fx).feed(ana.account.id)).posts).toEqual([]);
 
-      await share(fx, waiting.id, { joined: true });
+      await share(fx, waiting.id, { joined: 'EVERYONE' });
       const [seen] = (await feed(fx).feed(ana.account.id)).posts;
       expect(seen).toMatchObject({
         type: FeedPostType.JOINED,
@@ -343,7 +343,7 @@ describe('FeedService (integration)', () => {
       const { ana, boris } = await world(fx);
       const badges = fx.moduleRef.get(BadgesService);
       const rows = await earned(fx, ana.profile.id, 3);
-      await share(fx, ana.account.id, { badges: true });
+      await share(fx, ana.account.id, { badges: 'EVERYONE' });
 
       freezeTime('2027-01-01T10:00:00Z');
       await badges.claim(ana.profile.id, rows[0].id);
@@ -398,7 +398,7 @@ describe('FeedService (integration)', () => {
         role: AccountRole.TRAINEE,
         owner: { traineeProfileId: ana.profile.id, trainerProfileId: null },
       };
-      await share(fx, ana.account.id, { records: true });
+      await share(fx, ana.account.id, { records: 'EVERYONE' });
       freezeTime('2026-12-01T10:00:00Z');
       const log = (loadKg: number) =>
         results.create(me, {
@@ -476,25 +476,25 @@ describe('FeedService (integration)', () => {
       expect(await feed(fx).settings(ana.account.id)).toEqual({
         member: true,
         applicable: ['trainings', 'badges', 'records', 'joined'],
-        trainings: false,
-        badges: false,
-        records: false,
-        joined: false,
+        trainings: 'NOBODY',
+        badges: 'NOBODY',
+        records: 'NOBODY',
+        joined: 'NOBODY',
         decidedAt: null,
       });
       const notNow = await feed(fx).updateSettings(ana.account.id, {});
       expect(notNow.decidedAt).not.toBeNull();
-      expect(notNow.trainings).toBe(false);
+      expect(notNow.trainings).toBe('NOBODY');
 
       const coachSettings = await feed(fx).updateSettings(coachAccount.id, {
-        trainings: true,
-        records: true,
+        trainings: 'EVERYONE',
+        records: 'EVERYONE',
       });
       expect(coachSettings).toMatchObject({
         member: true,
         applicable: ['records', 'joined'],
-        trainings: false,
-        records: true,
+        trainings: 'NOBODY',
+        records: 'EVERYONE',
       });
 
       expect(await feed(fx).settings(admin.id)).toMatchObject({
@@ -502,7 +502,9 @@ describe('FeedService (integration)', () => {
         applicable: [],
       });
       expect(
-        await rejectionOf(feed(fx).updateSettings(admin.id, { joined: true })),
+        await rejectionOf(
+          feed(fx).updateSettings(admin.id, { joined: 'EVERYONE' }),
+        ),
       ).toBeInstanceOf(ForbiddenException);
     });
 
@@ -511,13 +513,13 @@ describe('FeedService (integration)', () => {
       const { ana, boris } = await world(fx);
       freezeTime('2026-12-01T10:00:00Z');
       await feed(fx).memberJoined(fx.ds.manager, ana.account.id);
-      await share(fx, ana.account.id, { joined: true });
+      await share(fx, ana.account.id, { joined: 'EVERYONE' });
       expect((await feed(fx).feed(boris.account.id)).posts).toHaveLength(1);
 
-      await share(fx, ana.account.id, { joined: false });
+      await share(fx, ana.account.id, { joined: 'NOBODY' });
       expect((await feed(fx).feed(boris.account.id)).posts).toEqual([]);
 
-      await share(fx, ana.account.id, { joined: true });
+      await share(fx, ana.account.id, { joined: 'EVERYONE' });
       const [post] = await posts(fx);
       await feed(fx).hide(ana.account.id, post.id);
       expect((await feed(fx).feed(boris.account.id)).posts).toEqual([]);
@@ -558,7 +560,7 @@ describe('FeedService (integration)', () => {
         freezeTime(new Date(Date.UTC(2026, 11, 1, 10, i)));
         const m = await member(fx, `Member ${i}`);
         await feed(fx).memberJoined(fx.ds.manager, m.account.id);
-        await share(fx, m.account.id, { joined: true });
+        await share(fx, m.account.id, { joined: 'EVERYONE' });
         others.push(m);
       }
       freezeTime('2026-12-01T12:00:00Z');
@@ -587,7 +589,7 @@ describe('FeedService (integration)', () => {
       for (const name of ['Late 1', 'Late 2']) {
         const m = await member(fx, name);
         await feed(fx).memberJoined(fx.ds.manager, m.account.id);
-        await share(fx, m.account.id, { joined: true });
+        await share(fx, m.account.id, { joined: 'EVERYONE' });
       }
       // Counted from the newest post shown ("Member 4").
       const afterFirst = await feed(fx).newCount(
@@ -608,7 +610,7 @@ describe('FeedService (integration)', () => {
       await feed(fx).memberJoined(fx.ds.manager, boris.account.id);
       freezeTime('2026-12-01T10:00:00Z');
       await feed(fx).memberJoined(fx.ds.manager, ana.account.id);
-      await share(fx, ana.account.id, { joined: true });
+      await share(fx, ana.account.id, { joined: 'EVERYONE' });
       const [, anaPost] = await posts(fx);
 
       const ids = async (id: string) =>

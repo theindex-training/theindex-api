@@ -94,25 +94,28 @@ export function isGone(c: ThreadComment): boolean {
 /**
  * A post's comments as a thread: top-level comments oldest first, each with its replies oldest
  * first. A gone reply is left out; a gone top-level comment stays (as "deleted"/"removed") only
- * while it has replies.
+ * while it has replies. `hidden` comments (from a member the reader has a block with) are treated
+ * as gone for that reader.
  */
 export function commentThread<T extends ThreadComment>(
   comments: T[],
+  hidden: (c: T) => boolean = () => false,
 ): (T & { replies: T[] })[] {
+  const out = (c: T) => isGone(c) || hidden(c);
   const byAge = [...comments].sort(
     (a, b) =>
       a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
   );
   const replies = new Map<string, T[]>();
   for (const c of byAge) {
-    if (c.parentId && !isGone(c)) {
+    if (c.parentId && !out(c)) {
       replies.set(c.parentId, [...(replies.get(c.parentId) ?? []), c]);
     }
   }
   return byAge
     .filter((c) => !c.parentId)
     .map((c) => ({ ...c, replies: replies.get(c.id) ?? [] }))
-    .filter((c) => !isGone(c) || c.replies.length > 0);
+    .filter((c) => !out(c) || c.replies.length > 0);
 }
 
 /** Who hears about a new comment, and as what. */
