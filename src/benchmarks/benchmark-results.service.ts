@@ -8,6 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { toGymLocalDate } from '../attendance/attendance-timezone.util';
 import { AccountRole } from '../common/enums/account-role.enum';
+import { FeedService } from '../feed/feed.service';
 import {
   PhotoThumbnails,
   ProfilePhotosService,
@@ -48,6 +49,7 @@ export class BenchmarkResultsService {
     @InjectRepository(BenchmarkEntity)
     private readonly benchmarks: Repository<BenchmarkEntity>,
     private readonly photos: ProfilePhotosService,
+    private readonly feed: FeedService,
   ) {}
 
   async create(requester: Requester, dto: CreateBenchmarkResultDto) {
@@ -74,6 +76,8 @@ export class BenchmarkResultsService {
           note: noteOf(dto.note),
         }),
       );
+      // A personal best goes in the feed.
+      await this.feed.resultLogged(m, saved.id);
       return saved.id;
     });
     return this.get(requester, id);
@@ -128,7 +132,10 @@ export class BenchmarkResultsService {
         throw new ForbiddenException(NOT_YOURS_MESSAGE);
       }
     }
-    await this.repo.delete({ id });
+    await this.repo.manager.transaction(async (m) => {
+      await m.delete(BenchmarkResultEntity, { id });
+      await this.feed.resultDeleted(m, id);
+    });
     return { deleted: true };
   }
 

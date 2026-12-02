@@ -5,6 +5,7 @@ import {
   BADGE_NOTIFICATION_TYPES,
   NotificationType,
 } from '../notifications/notification-type.enum';
+import { FeedService } from '../feed/feed.service';
 import { MediaService } from '../media/media.service';
 import { NotificationEntity } from '../notifications/notification.entity';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -179,6 +180,7 @@ export class BadgesService {
     private readonly dataSource: DataSource,
     private readonly notifications: NotificationsService,
     private readonly media: MediaService,
+    private readonly feed: FeedService,
   ) {}
 
   get launchDay(): string {
@@ -971,6 +973,7 @@ export class BadgesService {
           { id },
           { claimedAt: row.claimedAt },
         );
+        await this.feed.badgesClaimed(m, traineeId, [row]);
       }
       await this.readClaimedNotifications(m, traineeId, [id]);
       return { ...view(row), badgeId: row.badgeId, level: row.level };
@@ -992,6 +995,7 @@ export class BadgesService {
           { id: In(rows.map((r) => r.id)) },
           { claimedAt },
         );
+        await this.feed.badgesClaimed(m, traineeId, rows);
       }
       await this.readClaimedNotifications(
         m,

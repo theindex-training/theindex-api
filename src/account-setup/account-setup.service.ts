@@ -12,6 +12,7 @@ import {
   needsAccountSetup,
   needsPasswordChange,
 } from '../accounts/account-setup';
+import { FeedService } from '../feed/feed.service';
 import { AuthService } from '../auth/auth.service';
 import {
   normalizeEmail,
@@ -60,6 +61,7 @@ export class AccountSetupService {
     @InjectRepository(AccountEntity)
     private readonly accounts: Repository<AccountEntity>,
     private readonly auth: AuthService,
+    private readonly feed: FeedService,
   ) {}
 
   async get(accountId: string): Promise<AccountSetupView> {
@@ -78,6 +80,8 @@ export class AccountSetupService {
         throw new ConflictException('Your account is already set up');
       }
 
+      // An account an admin created, used for the first time: the member joins now.
+      const firstLogin = needsPasswordChange(account);
       await this.applyPassword(account, dto);
       await this.applyEmail(m, account, dto.email);
 
@@ -114,6 +118,7 @@ export class AccountSetupService {
         throw error;
       }
       await m.save(profile);
+      if (firstLogin) await this.feed.memberJoined(m, account.id);
       return account;
     });
     return this.auth.login(account);
