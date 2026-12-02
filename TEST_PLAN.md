@@ -534,7 +534,7 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
   - Unknown id → 404.
 - [x] **TRN-08** [I] P2. `trainingInsights`:
   - `totalAttendances`.
-  - Partners = other trainees with the same trainer + location + **exact** `trainedAt`, ordered count DESC then name ASC.
+  - Partners = other trainees with the same trainer + location + **exact** `trainedAt`, ordered count DESC then name ASC, each with `photoUrl` (their profile photo's thumbnail, null without one; TRN-08b).
   - `topTrainers` and `topGyms` with the same ordering.
   - `topWeekdays` (ISO weekday number, English day name, Sofia TZ) and `topTimeSlots` (`HH:00-HH:59`, Sofia).
   - Unknown id → 404.
