@@ -16,6 +16,7 @@ import { MembersService } from '../feed/members.service';
 import { NotificationType } from '../notifications/notification-type.enum';
 import { NotificationEntity } from '../notifications/notification.entity';
 import { BadgeKind } from './badge-enums';
+import { lockTrainee } from './badge-lock';
 import { BadgeEntity, TraineeBadgeEntity } from './badge.entity';
 import { BadgesAdminService } from './badges-admin.service';
 import { BadgesService } from './badges.service';
@@ -366,6 +367,37 @@ describe('SpecialBadgesService (integration)', () => {
     expect(await rejectionOf(special(fx).revoke(earned.id))).toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('BDG-77 the daily job never tells a trainee about an award taken back while it runs', async () => {
+    const fx = fixtures();
+    const w = await world(fx);
+    const badge = await powerForTwo(fx);
+    freezeTime('2026-12-10T10:00:00Z');
+    const award = await special(fx).award(
+      badge.id,
+      { traineeId: w.maria.id, note: 'A private note' },
+      w.adminAccount.id,
+    );
+    freezeTime('2027-01-01T08:00:00Z');
+
+    // An admin takes it back meanwhile: the award is deleted, not committed yet, under the
+    // trainee's lock (as revoke does).
+    const qr = fx.ds.createQueryRunner();
+    await qr.connect();
+    await qr.startTransaction();
+    try {
+      await lockTrainee(qr.manager, w.maria.id);
+      await qr.manager.delete(TraineeBadgeEntity, { id: award.id });
+      const job = special(fx).notifyPending();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await qr.commitTransaction();
+      expect(await job).toBe(0);
+    } finally {
+      await qr.release();
+    }
+
+    expect(await notificationsOf(fx, w.mariaAccount.id)).toEqual([]);
   });
 
   it('BDG-75 claiming never posts it; the trainee shares it on the feed if she wants, while she shares her badges', async () => {

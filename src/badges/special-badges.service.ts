@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { DataSource, EntityManager, In } from 'typeorm';
+import { DataSource, EntityManager, In, IsNull } from 'typeorm';
 import { AccountEntity } from '../accounts/account.entity';
 import { AccountStatus } from '../common/enums/account-status.enum';
 import { FeedSettingsEntity } from '../feed/feed.entity';
@@ -304,8 +304,20 @@ export class SpecialBadgesService {
           { type: NotificationType.BADGE_AWARDED },
         )
         .getMany();
-      for (const row of rows) await this.notifyAwarded(m, row, row.badge!);
-      return rows.length;
+      let told = 0;
+      // In trainee order, each under the trainee's lock (as revoke and claim take it), checked
+      // again: an award taken back or claimed meanwhile is never told.
+      rows.sort((a, b) => a.traineeId.localeCompare(b.traineeId));
+      for (const row of rows) {
+        await lockTrainee(m, row.traineeId);
+        const current = await m.findOne(TraineeBadgeEntity, {
+          where: { id: row.id, claimedAt: IsNull() },
+        });
+        if (!current) continue;
+        await this.notifyAwarded(m, current, row.badge!);
+        told += 1;
+      }
+      return told;
     });
   }
 
