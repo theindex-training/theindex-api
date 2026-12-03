@@ -46,7 +46,7 @@ export class FriendsController {
     return this.service.incomingCount(req.user.sub);
   }
 
-  /** `{ total, offset, limit, rows: [{ member, relation }] }`: members who share, by name. */
+  /** `{ total, offset, limit, rows: [{ member, relation }] }`: every member with an active profile, by name. */
   @Get('directory')
   directory(
     @Req() req: AuthenticatedRequest,

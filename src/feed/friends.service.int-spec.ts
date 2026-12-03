@@ -545,29 +545,43 @@ describe('FriendsService (integration)', () => {
   });
 
   describe('directory and suggestions', () => {
-    it('FR-09 the directory lists members who share, by name, with how the viewer stands', async () => {
+    it('FR-09 the directory lists every member with an active profile, by name, with how the viewer stands', async () => {
       const fx = fixtures();
       const { ana, boris, chris } = await world(fx);
       const dora = await member(fx, 'Dora');
+      await member(fx, 'Emil'); // never answered the feed's invitation
+      const coach = await fx.trainer('Petar');
+      await account(fx, AccountRole.TRAINER, { trainerProfileId: coach.id });
+      // Not listed: a deactivated profile, a deactivated account.
+      const former = await fx.trainee('Ivo', { isActive: false });
+      await account(fx, AccountRole.TRAINEE, { traineeProfileId: former.id });
+      const gone = await fx.trainee('Gina');
+      await account(fx, AccountRole.TRAINEE, {
+        traineeProfileId: gone.id,
+        status: AccountStatus.DISABLED,
+      });
       await feed(fx).updateSettings(boris.id, { records: 'FRIENDS' });
       await feed(fx).updateSettings(chris.id, { joined: 'EVERYONE' });
       await feed(fx).updateSettings(dora.id, {}); // answered, shares nothing
-      await feed(fx).updateSettings(ana.id, { joined: 'EVERYONE' });
       await friends(fx).request(ana.id, chris.id);
 
       const page = await friends(fx).directory(ana.id);
-      expect(page.total).toBe(2);
+      expect(page.total).toBe(5);
       expect(page.rows.map((r) => [r.member.name, r.relation])).toEqual([
         ['Boris', 'NONE'],
         ['Chris', 'REQUEST_SENT'],
+        ['Dora', 'NONE'],
+        ['Emil', 'NONE'],
+        ['Petar', 'NONE'],
       ]);
+      expect(page.rows[4].member.profileType).toBe('TRAINER');
       const search = await friends(fx).directory(ana.id, { q: 'chr' });
       expect(search.rows.map((r) => r.member.name)).toEqual(['Chris']);
       const second = await friends(fx).directory(ana.id, {
         offset: 1,
         limit: 1,
       });
-      expect(second).toMatchObject({ total: 2, offset: 1, limit: 1 });
+      expect(second).toMatchObject({ total: 5, offset: 1, limit: 1 });
       expect(second.rows.map((r) => r.member.name)).toEqual(['Chris']);
       // Wildcards are searched for as text.
       expect((await friends(fx).directory(ana.id, { q: '%' })).total).toBe(0);
@@ -576,7 +590,7 @@ describe('FriendsService (integration)', () => {
       await friends(fx).block(boris.id, ana.id);
       expect(
         (await friends(fx).directory(ana.id)).rows.map((r) => r.member.name),
-      ).toEqual(['Chris']);
+      ).toEqual(['Chris', 'Dora', 'Emil', 'Petar']);
     });
 
     it('FR-10 suggests trainees from 3+ classes together in 90 days who share trainings with everyone', async () => {
