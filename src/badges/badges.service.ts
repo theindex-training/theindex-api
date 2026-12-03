@@ -39,6 +39,11 @@ import {
   TraineeBadgeEntity,
 } from './badge.entity';
 import { STARTER_ACHIEVEMENTS } from './badge-library';
+import { lockTrainee } from './badge-lock';
+import {
+  SpecialBadgesService,
+  TraineeSpecialBadgeView,
+} from './special-badges.service';
 import {
   daysLeftInMonth,
   GoalActivity,
@@ -151,6 +156,11 @@ export interface BadgesOverview {
   achievements: AchievementView[];
   /** This year's Grand Slam (once it exists), then earlier years' that were won, newest first. */
   grandSlams: GrandSlamView[];
+  /**
+   * The special badges awarded to the trainee, newest first. Only the trainee and admins see them:
+   * empty in a trainer's view of a trainee (and not in its `toClaim`).
+   */
+  special: TraineeSpecialBadgeView[];
 }
 
 /** A badge just claimed, enough for the front to show it. */
@@ -181,6 +191,7 @@ export class BadgesService {
     private readonly notifications: NotificationsService,
     private readonly media: MediaService,
     private readonly feed: FeedService,
+    private readonly special: SpecialBadgesService,
   ) {}
 
   get launchDay(): string {
@@ -382,6 +393,14 @@ export class BadgesService {
       .getRepository(TraineeProfileEntity)
       .find({ select: { id: true }, where: { isActive: true } });
     let earned = 0;
+    try {
+      await this.special.notifyPending(now);
+    } catch (error) {
+      this.logger.error(
+        'Could not tell trainees about their special badges.',
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
     for (const t of trainees) {
       try {
         earned += (await this.refreshTrainee(t.id, now)).earned;
@@ -731,8 +750,15 @@ export class BadgesService {
     return has === 0;
   }
 
-  /** A trainee's badges: this month, the months before, the achievements with their progress. */
-  async overview(traineeId: string, now = new Date()): Promise<BadgesOverview> {
+  /**
+   * A trainee's badges: this month, the months before, the achievements with their progress, and
+   * (unless `includeSpecial` is false: a trainer's view) the special badges awarded to them.
+   */
+  async overview(
+    traineeId: string,
+    now = new Date(),
+    { includeSpecial = true }: { includeSpecial?: boolean } = {},
+  ): Promise<BadgesOverview> {
     const m = this.dataSource.manager;
     const trainee = await m.findOne(TraineeProfileEntity, {
       where: { id: traineeId },
@@ -744,25 +770,38 @@ export class BadgesService {
       trainedAt: activity.trainings.map((t) => t.trainedAt),
       kept: keptBookings(activity.trainings, activity.bookings),
     };
-    const [targets, achievements, earnedRows, rarity, activeTrainees, years] =
-      await Promise.all([
-        m.find(MonthlyBadgeTargetEntity, {
-          where: { traineeId },
-          relations: { badge: true },
-        }),
-        m.find(BadgeEntity, {
-          where: { kind: BadgeKind.ACHIEVEMENT },
-          relations: { levels: true },
-          order: { position: 'ASC', name: 'ASC' },
-        }),
-        m.find(TraineeBadgeEntity, { where: { traineeId } }),
-        this.rarity(m),
-        m.count(TraineeProfileEntity, { where: { isActive: true } }),
-        m.find(BadgeEntity, {
-          where: { kind: BadgeKind.YEARLY },
-          order: { year: 'DESC' },
-        }),
-      ]);
+    const [
+      targets,
+      achievements,
+      allEarned,
+      rarity,
+      activeTrainees,
+      years,
+      special,
+    ] = await Promise.all([
+      m.find(MonthlyBadgeTargetEntity, {
+        where: { traineeId },
+        relations: { badge: true },
+      }),
+      m.find(BadgeEntity, {
+        where: { kind: BadgeKind.ACHIEVEMENT },
+        relations: { levels: true },
+        order: { position: 'ASC', name: 'ASC' },
+      }),
+      m.find(TraineeBadgeEntity, { where: { traineeId } }),
+      this.rarity(m),
+      m.count(TraineeProfileEntity, { where: { isActive: true } }),
+      m.find(BadgeEntity, {
+        where: { kind: BadgeKind.YEARLY },
+        order: { year: 'DESC' },
+      }),
+      this.special.forTrainee(m, traineeId),
+    ]);
+    const specialIds = new Set(special.map((s) => s.id));
+    // A trainer's view leaves the special badges out altogether.
+    const earnedRows = includeSpecial
+      ? allEarned
+      : allEarned.filter((r) => !specialIds.has(r.id));
     const yearMonths = years.length
       ? await m.find(BadgeEntity, {
           where: {
@@ -896,6 +935,7 @@ export class BadgesService {
           ),
         )
         .filter((g) => g.earned || g.total > 0),
+      special: includeSpecial ? special : [],
     };
   }
 
@@ -964,6 +1004,7 @@ export class BadgesService {
       await lockTrainee(m, traineeId);
       const row = await m.findOne(TraineeBadgeEntity, {
         where: { id, traineeId },
+        relations: { badge: true },
       });
       if (!row) throw new NotFoundException('Badge not found');
       if (!row.claimedAt) {
@@ -973,7 +1014,10 @@ export class BadgesService {
           { id },
           { claimedAt: row.claimedAt },
         );
-        await this.feed.badgesClaimed(m, traineeId, [row]);
+        // A special badge reaches the feed only when the trainee shares it.
+        if (row.badge?.kind !== BadgeKind.SPECIAL) {
+          await this.feed.badgesClaimed(m, traineeId, [row]);
+        }
       }
       await this.readClaimedNotifications(m, traineeId, [id]);
       return { ...view(row), badgeId: row.badgeId, level: row.level };
@@ -986,6 +1030,7 @@ export class BadgesService {
       await lockTrainee(m, traineeId);
       const rows = await m.find(TraineeBadgeEntity, {
         where: { traineeId, claimedAt: IsNull() },
+        relations: { badge: true },
         order: { earnedAt: 'ASC' },
       });
       const claimedAt = new Date();
@@ -995,7 +1040,12 @@ export class BadgesService {
           { id: In(rows.map((r) => r.id)) },
           { claimedAt },
         );
-        await this.feed.badgesClaimed(m, traineeId, rows);
+        // Special badges reach the feed only when the trainee shares them.
+        await this.feed.badgesClaimed(
+          m,
+          traineeId,
+          rows.filter((r) => r.badge?.kind !== BadgeKind.SPECIAL),
+        );
       }
       await this.readClaimedNotifications(
         m,
@@ -1025,7 +1075,7 @@ export class BadgesService {
   ): Promise<void> {
     await this.notifications.resolveSubjects(
       m,
-      [NotificationType.BADGE_EARNED],
+      [NotificationType.BADGE_EARNED, NotificationType.BADGE_AWARDED],
       claimedIds,
     );
     const left = await m.count(TraineeBadgeEntity, {
@@ -1042,11 +1092,4 @@ export class BadgesService {
       all.map((r) => r.id),
     );
   }
-}
-
-/** Holds the trainee's badges lock for the rest of the transaction (evaluating and claiming). */
-async function lockTrainee(m: EntityManager, traineeId: string): Promise<void> {
-  await m.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-    `badges:${traineeId}`,
-  ]);
 }

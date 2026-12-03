@@ -22,11 +22,15 @@ import { maxUploadBytes } from '../media/media.config';
 import { UploadedMediaFile } from '../media/media.service';
 import { BadgesAdminService } from './badges-admin.service';
 import {
+  AwardSpecialBadgeDto,
   CreateAchievementDto,
+  CreateSpecialBadgeDto,
   UpdateAchievementDto,
   UpdateMonthDto,
+  UpdateSpecialBadgeDto,
   UpdateYearDto,
 } from './dto/badge-admin.dto';
+import { SpecialBadgesService } from './special-badges.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -67,8 +71,9 @@ function traineeOf(req: AuthenticatedRequest): string {
 }
 
 /**
- * Badges: a trainee reads and claims their own (`/me`); staff read a trainee's; the admin manages
- * the achievements, the months' target rules and the artwork.
+ * Badges: a trainee reads and claims their own (`/me`) and shares a special one; staff read a
+ * trainee's (trainers without the special badges); the admin manages the achievements, the months'
+ * target rules, the special badges and their awards, and the artwork.
  */
 @ApiTags('badges')
 @ApiBearerAuth('jwt')
@@ -79,6 +84,7 @@ export class BadgesController {
   constructor(
     private readonly badges: BadgesService,
     private readonly admin: BadgesAdminService,
+    private readonly special: SpecialBadgesService,
   ) {}
 
   /** The trainee's own badges; sets this month's target first when it is missing. */
@@ -109,10 +115,30 @@ export class BadgesController {
     return this.badges.claim(traineeOf(req), id);
   }
 
-  /** A trainee's badges as staff see them (read-only). */
+  /**
+   * Shares a claimed special badge on the trainee's feed (special badges are never posted on their
+   * own). 409 while unclaimed, or with `error: 'BADGES_NOT_SHARED'` while they share badges with
+   * nobody.
+   */
+  @Post('me/:id/share')
+  @HttpCode(200)
+  @Roles(AccountRole.TRAINEE)
+  share(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.special.share(traineeOf(req), id);
+  }
+
+  /** A trainee's badges as staff see them (read-only); only admins see the special badges. */
   @Get('trainees/:traineeId')
-  forTrainee(@Param('traineeId', ParseUUIDPipe) traineeId: string) {
-    return this.badges.overview(traineeId);
+  forTrainee(
+    @Req() req: AuthenticatedRequest,
+    @Param('traineeId', ParseUUIDPipe) traineeId: string,
+  ) {
+    return this.badges.overview(traineeId, new Date(), {
+      includeSpecial: req.user.role === AccountRole.ADMIN,
+    });
   }
 
   // ---- the admin's ----
@@ -161,6 +187,54 @@ export class BadgesController {
     @Body() dto: UpdateYearDto,
   ) {
     return this.admin.updateYear(id, dto);
+  }
+
+  // ---- special badges (admins only) ----
+
+  @Post('special')
+  @Roles(AccountRole.ADMIN)
+  createSpecial(@Body() dto: CreateSpecialBadgeDto) {
+    return this.special.create(dto);
+  }
+
+  /** A special badge with its awards, newest first. */
+  @Get('special/:id')
+  @Roles(AccountRole.ADMIN)
+  specialDetails(@Param('id', ParseUUIDPipe) id: string) {
+    return this.special.details(id);
+  }
+
+  @Patch('special/:id')
+  @Roles(AccountRole.ADMIN)
+  updateSpecial(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateSpecialBadgeDto,
+  ) {
+    return this.special.update(id, dto);
+  }
+
+  @Delete('special/:id')
+  @Roles(AccountRole.ADMIN)
+  deleteSpecial(@Param('id', ParseUUIDPipe) id: string) {
+    return this.special.delete(id);
+  }
+
+  /** Awards the badge to one trainee (201, the award). */
+  @Post('special/:id/awards')
+  @Roles(AccountRole.ADMIN)
+  award(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AwardSpecialBadgeDto,
+  ) {
+    return this.special.award(id, dto, req.user.sub);
+  }
+
+  /** Takes back an award the trainee hasn't claimed (409 once claimed). */
+  @Delete('awards/:id')
+  @Roles(AccountRole.ADMIN)
+  revoke(@Param('id', ParseUUIDPipe) id: string) {
+    return this.special.revoke(id);
   }
 
   @Put(':id/image')

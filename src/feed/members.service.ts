@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { DataSource, IsNull, Not } from 'typeorm';
+import { DataSource } from 'typeorm';
 import { AttendanceEntity } from '../attendance/attendance.entity';
+import { BadgeKind } from '../badges/badge-enums';
 import { TraineeBadgeEntity } from '../badges/badge.entity';
 import { bestPerPerson } from '../benchmarks/benchmark-ranking';
 import { BenchmarkResultEntity } from '../benchmarks/benchmark.entity';
@@ -90,9 +91,17 @@ export class MembersService {
         ? m.count(AttendanceEntity, { where: { traineeId } })
         : null,
       sees('badges') && traineeId
-        ? m.count(TraineeBadgeEntity, {
-            where: { traineeId, claimedAt: Not(IsNull()) },
-          })
+        ? // Claimed badges; a special one only once its owner shared it on the feed.
+          m
+            .createQueryBuilder(TraineeBadgeEntity, 'tb')
+            .innerJoin('tb.badge', 'b')
+            .where('tb.traineeId = :traineeId', { traineeId })
+            .andWhere('tb.claimedAt IS NOT NULL')
+            .andWhere(
+              isMe ? 'true' : '(b.kind <> :special OR tb.sharedAt IS NOT NULL)',
+              { special: BadgeKind.SPECIAL },
+            )
+            .getCount()
         : null,
       sees('records')
         ? m.find(BenchmarkResultEntity, {

@@ -89,6 +89,8 @@ export type FeedBadgeView = {
   badgeId: string;
   kind: string;
   name: string | null;
+  /** A special badge's description (null for other kinds). */
+  description: string | null;
   year: number | null;
   month: number | null;
   goal: string | null;
@@ -1225,6 +1227,7 @@ export class FeedService {
             badgeId: b.id,
             kind: b.kind,
             name: b.name,
+            description: b.description,
             year: b.year,
             month: b.month,
             goal: b.goal,
