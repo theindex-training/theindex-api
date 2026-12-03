@@ -137,7 +137,7 @@ export class BadgesController {
     @Param('traineeId', ParseUUIDPipe) traineeId: string,
   ) {
     return this.badges.overview(traineeId, new Date(), {
-      includeSpecial: req.user.role === AccountRole.ADMIN,
+      special: req.user.role === AccountRole.ADMIN ? 'ADMIN' : 'NONE',
     });
   }
 

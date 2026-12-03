@@ -144,6 +144,9 @@ export interface AchievementView {
 }
 
 /** A trainee's badges (`GET /api/badges/me`, and staff's view of a trainee). */
+/** Who reads a trainee's badges, which decides whether the special ones are in. */
+export type SpecialView = 'TRAINEE' | 'ADMIN' | 'NONE';
+
 export interface BadgesOverview {
   launchDay: string;
   launched: boolean;
@@ -157,8 +160,9 @@ export interface BadgesOverview {
   /** This year's Grand Slam (once it exists), then earlier years' that were won, newest first. */
   grandSlams: GrandSlamView[];
   /**
-   * The special badges awarded to the trainee, newest first. Only the trainee and admins see them:
-   * empty in a trainer's view of a trainee (and not in its `toClaim`).
+   * The special badges awarded to the trainee, newest first. Only the trainee (from the launch
+   * day) and admins (always) see them: empty in a trainer's view of a trainee, and in the trainee's
+   * own before badges start (and then not in `toClaim` either).
    */
   special: TraineeSpecialBadgeView[];
 }
@@ -752,12 +756,13 @@ export class BadgesService {
 
   /**
    * A trainee's badges: this month, the months before, the achievements with their progress, and
-   * (unless `includeSpecial` is false: a trainer's view) the special badges awarded to them.
+   * the special badges awarded to them, as `special` decides: `TRAINEE` (the trainee's own view,
+   * the default) from the launch day, `ADMIN` always, `NONE` never (a trainer's view).
    */
   async overview(
     traineeId: string,
     now = new Date(),
-    { includeSpecial = true }: { includeSpecial?: boolean } = {},
+    { special: specialView = 'TRAINEE' }: { special?: SpecialView } = {},
   ): Promise<BadgesOverview> {
     const m = this.dataSource.manager;
     const trainee = await m.findOne(TraineeProfileEntity, {
@@ -797,8 +802,12 @@ export class BadgesService {
       }),
       this.special.forTrainee(m, traineeId),
     ]);
+    const launched = badgesLaunched(this.launchDay, now);
+    // A trainer's view leaves the special badges out altogether, and so does the trainee's own
+    // until badges start (awards can be made before; they wait for the launch).
+    const includeSpecial =
+      specialView === 'ADMIN' || (specialView === 'TRAINEE' && launched);
     const specialIds = new Set(special.map((s) => s.id));
-    // A trainer's view leaves the special badges out altogether.
     const earnedRows = includeSpecial
       ? allEarned
       : allEarned.filter((r) => !specialIds.has(r.id));
@@ -914,7 +923,7 @@ export class BadgesService {
 
     return {
       launchDay: this.launchDay,
-      launched: badgesLaunched(this.launchDay, now),
+      launched,
       toClaim: earnedRows.filter((r) => !r.claimedAt).length,
       month: months.find((mo) => compareMonths(mo, current) === 0) ?? null,
       months,

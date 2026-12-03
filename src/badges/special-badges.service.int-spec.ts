@@ -144,7 +144,7 @@ describe('SpecialBadgesService (integration)', () => {
     ).toBeInstanceOf(NotFoundException);
   });
 
-  it('BDG-71 an award before the launch waits for it: shown to the trainee and admins, never to trainers, told on the launch day once', async () => {
+  it('BDG-71 an award before the launch waits for it: admins see it, the trainee from the launch day (told once then), trainers never', async () => {
     const fx = fixtures();
     const w = await world(fx);
     const badge = await powerForTwo(fx);
@@ -166,9 +166,16 @@ describe('SpecialBadgesService (integration)', () => {
     // Nothing is told before badges start.
     expect(await notificationsOf(fx, w.mariaAccount.id)).toEqual([]);
 
-    const mine = await badges(fx).overview(w.maria.id);
-    expect(mine.toClaim).toBe(1);
-    expect(mine.special).toEqual([
+    // The trainee's own view waits for the launch, the count to claim included.
+    const before = await badges(fx).overview(w.maria.id);
+    expect(before.special).toEqual([]);
+    expect(before.toClaim).toBe(0);
+
+    const admins = await badges(fx).overview(w.maria.id, new Date(), {
+      special: 'ADMIN',
+    });
+    expect(admins.toClaim).toBe(1);
+    expect(admins.special).toEqual([
       expect.objectContaining({
         id: award.id,
         badgeId: badge.id,
@@ -182,13 +189,16 @@ describe('SpecialBadgesService (integration)', () => {
     ]);
     // A trainer's view leaves them out, the count to claim included.
     const trainers = await badges(fx).overview(w.maria.id, new Date(), {
-      includeSpecial: false,
+      special: 'NONE',
     });
     expect(trainers.special).toEqual([]);
     expect(trainers.toClaim).toBe(0);
 
-    // The launch day's run tells her, once.
+    // The launch day's run tells her, once, and her own view shows it from then on.
     freezeTime('2027-01-01T08:00:00Z');
+    const launched = await badges(fx).overview(w.maria.id);
+    expect(launched.special.map((s) => s.id)).toEqual([award.id]);
+    expect(launched.toClaim).toBe(1);
     await badges(fx).runDaily();
     await badges(fx).runDaily();
     const told = (await notificationsOf(fx, w.mariaAccount.id)).filter(
