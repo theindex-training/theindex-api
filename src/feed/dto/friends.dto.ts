@@ -18,7 +18,7 @@ export class FriendRequestDto {
   accountId!: string;
 }
 
-/** `GET /api/friends/directory`: members who share, by name. */
+/** `GET /api/friends/directory`: every member with an active profile, by name. */
 export class DirectoryQueryDto {
   @ApiPropertyOptional({ description: 'Part of a name.' })
   @IsOptional()

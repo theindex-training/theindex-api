@@ -70,10 +70,13 @@ const MEMBER_NOT_FOUND = 'Member not found';
 /** The name a member account takes part as (`memberProfileOf` in SQL; `a` is the account). */
 const MEMBER_NAME = `CASE a.role WHEN 'TRAINEE' THEN tp.name WHEN 'TRAINER' THEN tr.name
   ELSE COALESCE(tr.name, tp.name) END`;
+/** The profile the member takes part as (`memberProfileOf`) is active. */
+const MEMBER_PROFILE_ACTIVE = `(CASE a.role WHEN 'TRAINEE' THEN tp."isActive"
+  WHEN 'TRAINER' THEN tr."isActive" ELSE COALESCE(tr."isActive", tp."isActive") END)`;
 
 /**
- * Friends in the feed (phase 3): mutual requests, friendships, blocks, the directory of members
- * who share, and suggestions from the classes trained together. Only members take part; an admin
+ * Friends in the feed (phase 3): mutual requests, friendships, blocks, the directory of every
+ * member with an active profile, and suggestions from the classes trained together. Only members take part; an admin
  * without a profile has none of it.
  */
 @Injectable()
@@ -197,8 +200,10 @@ export class FriendsService {
   }
 
   /**
-   * The directory: members who share anything (with friends or everyone), by name, with how the
-   * viewer stands with each; never the viewer, nor anyone they have a block with.
+   * The directory: every member whose profile is active, whatever they share, by name, with how
+   * the viewer stands with each; never the viewer, nor anyone they have a block with. Being
+   * listed shows only the name and photo: what a member shares is still decided by their
+   * settings when their page or posts are read.
    */
   async directory(
     accountId: string,
@@ -209,12 +214,9 @@ export class FriendsService {
     const limit = query.limit ?? DEFAULT_DIRECTORY_LIMIT;
     const term = query.q?.trim() ? containsPattern(query.q.trim()) : null;
     const from = `FROM accounts a
-      JOIN feed_settings s ON s."accountId" = a.id
       LEFT JOIN trainee_profiles tp ON tp.id = a."traineeProfileId"
       LEFT JOIN trainer_profiles tr ON tr.id = a."trainerProfileId"
-      WHERE a.id <> $1 AND ${ACTOR_IS_MEMBER}
-        AND (s.trainings <> 'NOBODY' OR s.badges <> 'NOBODY'
-          OR s.records <> 'NOBODY' OR s.joined <> 'NOBODY')
+      WHERE a.id <> $1 AND ${ACTOR_IS_MEMBER} AND ${MEMBER_PROFILE_ACTIVE}
         AND NOT (a.id = ANY($2))
         AND ($3::text IS NULL OR ${MEMBER_NAME} ILIKE $3 ESCAPE '\\')`;
     const params = [accountId, [...viewer.blocks], term];
