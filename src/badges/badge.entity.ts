@@ -9,6 +9,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { AccountEntity } from '../accounts/account.entity';
 import { MediaEntity } from '../media/media.entity';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
@@ -16,8 +17,9 @@ import { MonthlyGoal } from './monthly-goals';
 
 /**
  * A badge trainees can earn: a month's challenge (`MONTHLY`, with its goal and the rule of its
- * targets), an achievement (`ACHIEVEMENT`, with its levels) or a year's Grand Slam (`YEARLY`).
- * Inactive badges earn nothing new; what was earned stays.
+ * targets), an achievement (`ACHIEVEMENT`, with its levels), a year's Grand Slam (`YEARLY`) or a
+ * special badge an admin awards (`SPECIAL`, with its description). Inactive badges earn nothing
+ * new (an inactive special badge can't be awarded); what was earned stays.
  */
 @Entity('badges')
 @Index('UQ_badges_month', ['year', 'month'], {
@@ -36,11 +38,15 @@ export class BadgeEntity {
   kind!: BadgeKind;
 
   /**
-   * An achievement's or a year's name (English only, e.g. "Grand Slam 2027"); null for a month,
-   * which the front names by its date.
+   * An achievement's or a year's name (English only, e.g. "Grand Slam 2027"), a special badge's
+   * (as the admin typed it); null for a month, which the front names by its date.
    */
   @Column({ type: 'varchar', length: 60, nullable: true })
   name!: string | null;
+
+  /** A special badge's description, as the admin typed it (line breaks kept); null for others. */
+  @Column({ type: 'text', nullable: true })
+  description!: string | null;
 
   /** What an achievement counts; null for a month. */
   @Column({ type: 'varchar', length: 30, nullable: true })
@@ -182,10 +188,12 @@ export class MonthlyBadgeTargetEntity {
 }
 
 /**
- * A badge a trainee earned: a month (level 1) or an achievement's level. `earnedAt` is when it
- * happened (the training that reached it, possibly long before badges existed); `claimedAt` when
- * the trainee opened it in the app. Unclaimed ones are checked again on every change and go when
- * no longer earned; claimed ones stay.
+ * A badge a trainee earned: a month (level 1), an achievement's level, a Grand Slam or a special
+ * badge an admin awarded (level 1). `earnedAt` is when it happened (the training that reached it,
+ * possibly long before badges existed; the moment of the award); `claimedAt` when the trainee
+ * opened it in the app. Unclaimed ones are checked again on every change and go when no longer
+ * earned; claimed ones stay. Special badges are never worked out: they stay until an admin takes
+ * back an unclaimed one.
  */
 @Entity('trainee_badges')
 @Index(['traineeId', 'badgeId', 'level'], { unique: true })
@@ -216,6 +224,25 @@ export class TraineeBadgeEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   claimedAt!: Date | null;
+
+  /** A special badge: the admin who awarded it (null once that account is deleted). */
+  @Column({ type: 'uuid', nullable: true })
+  awardedByAccountId!: string | null;
+
+  @ManyToOne(() => AccountEntity, { nullable: true, onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'awardedByAccountId' })
+  awardedBy?: AccountEntity | null;
+
+  /** A special badge: the admin's note to the trainee, or null. */
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  note!: string | null;
+
+  /**
+   * A special badge: when the trainee shared it on the feed (they choose to; it is never posted on
+   * its own), or null.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  sharedAt!: Date | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

@@ -28,6 +28,12 @@ export enum NotificationType {
    * the first of them), `{ count }`.
    */
   BADGES_EARNED = 'BADGES_EARNED',
+  /**
+   * TRAINEE: an admin awarded them a special badge (subject: the awarded badge, a `trainee_badges`
+   * row): `{ name, note, awardedByName }`. Sent once badges have started (the daily job catches up
+   * on earlier awards); read when claimed, deleted when the award is taken back.
+   */
+  BADGE_AWARDED = 'BADGE_AWARDED',
   /** TRAINEE: a month's challenge started, with their target (subject: the target's row). */
   MONTHLY_CHALLENGE_STARTED = 'MONTHLY_CHALLENGE_STARTED',
   /**
@@ -67,6 +73,7 @@ export enum NotificationType {
 export const BADGE_NOTIFICATION_TYPES = [
   NotificationType.BADGE_EARNED,
   NotificationType.BADGES_EARNED,
+  NotificationType.BADGE_AWARDED,
 ];
 
 /** The types about a subscription, removed with it when it is deleted (a sale made by mistake). */

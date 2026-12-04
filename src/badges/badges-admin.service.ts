@@ -28,6 +28,10 @@ import {
   MonthlyGoalRule,
   weeksOfMonth,
 } from './monthly-goals';
+import {
+  AdminSpecialBadgeView,
+  SpecialBadgesService,
+} from './special-badges.service';
 
 export interface AdminLevelView {
   level: number;
@@ -87,6 +91,8 @@ export interface BadgeCatalogue {
   achievements: AdminAchievementView[];
   months: AdminMonthView[];
   years: AdminYearView[];
+  /** The special badges admins award, newest first. */
+  special: AdminSpecialBadgeView[];
 }
 
 /**
@@ -99,6 +105,7 @@ export class BadgesAdminService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly media: MediaService,
+    private readonly special: SpecialBadgesService,
   ) {}
 
   async catalogue(now = new Date()): Promise<BadgeCatalogue> {
@@ -122,6 +129,7 @@ export class BadgesAdminService {
       achievements: await this.achievementViews(m, achievements),
       months: await this.monthViews(m, months, now),
       years: await this.yearViews(m, years, months),
+      special: await this.special.list(),
     };
   }
 
@@ -309,7 +317,10 @@ export class BadgesAdminService {
     return this.year(id);
   }
 
-  /** Sets the artwork of a badge (a month, an achievement) or of an achievement's level. */
+  /**
+   * Sets the artwork of a badge (a month, a year, an achievement, a special badge) or of an
+   * achievement's level.
+   */
   async setImage(
     id: string,
     level: number | null,
@@ -337,6 +348,8 @@ export class BadgesAdminService {
         return this.month(badge.id);
       case BadgeKind.YEARLY:
         return this.year(badge.id);
+      case BadgeKind.SPECIAL:
+        return this.special.details(badge.id);
       default:
         return this.achievement(badge.id);
     }

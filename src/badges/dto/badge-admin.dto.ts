@@ -9,6 +9,7 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -190,4 +191,82 @@ export class UpdateYearDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export const SPECIAL_DESCRIPTION_MAX_LENGTH = 1000;
+export const AWARD_NOTE_MAX_LENGTH = 300;
+
+/** Trims the text and turns Windows line breaks into `\n` (line breaks are kept). */
+const trimText = Transform(({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.replace(/\r\n?/g, '\n').trim() : value,
+);
+
+/** A special badge's changes: its name, description and whether it can be awarded. */
+export class UpdateSpecialBadgeDto {
+  @ApiPropertyOptional({
+    maxLength: BADGE_NAME_MAX_LENGTH,
+    example: 'Power for Two',
+  })
+  @IsOptional()
+  @trim
+  @IsString()
+  @MinLength(1)
+  @MaxLength(BADGE_NAME_MAX_LENGTH)
+  name?: string;
+
+  @ApiPropertyOptional({ maxLength: SPECIAL_DESCRIPTION_MAX_LENGTH })
+  @IsOptional()
+  @trimText
+  @IsString()
+  @MinLength(1)
+  @MaxLength(SPECIAL_DESCRIPTION_MAX_LENGTH)
+  description?: string;
+
+  /** An inactive special badge can't be awarded; awarded ones stay. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+export class CreateSpecialBadgeDto {
+  @ApiProperty({ maxLength: BADGE_NAME_MAX_LENGTH, example: 'Power for Two' })
+  @trim
+  @IsString()
+  @MinLength(1)
+  @MaxLength(BADGE_NAME_MAX_LENGTH)
+  name!: string;
+
+  @ApiProperty({
+    maxLength: SPECIAL_DESCRIPTION_MAX_LENGTH,
+    description: 'Plain text, line breaks kept',
+  })
+  @trimText
+  @IsString()
+  @MinLength(1)
+  @MaxLength(SPECIAL_DESCRIPTION_MAX_LENGTH)
+  description!: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}
+
+/** Awarding a special badge to one trainee, with an optional note to them. */
+export class AwardSpecialBadgeDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  traineeId!: string;
+
+  @ApiPropertyOptional({
+    maxLength: AWARD_NOTE_MAX_LENGTH,
+    nullable: true,
+    description: 'Shown to the trainee with the badge; empty means none',
+  })
+  @IsOptional()
+  @trimText
+  @IsString()
+  @MaxLength(AWARD_NOTE_MAX_LENGTH)
+  note?: string | null;
 }

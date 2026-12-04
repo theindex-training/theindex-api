@@ -27,6 +27,8 @@ import { BadgesAdminService } from './badges-admin.service';
 import { BadgesCronService } from './badges-cron.service';
 import { BadgesController } from './badges.controller';
 import { BadgesService } from './badges.service';
+import { SpecialBadgesService } from './special-badges.service';
+import { ProfilePhotosModule } from '../profile-photos/profile-photos.module';
 
 @Module({
   imports: [
@@ -51,9 +53,15 @@ import { BadgesService } from './badges.service';
     NotificationsModule,
     MediaModule,
     FeedModule,
+    ProfilePhotosModule,
   ],
   controllers: [BadgesController],
-  providers: [BadgesService, BadgesAdminService, BadgesCronService],
+  providers: [
+    BadgesService,
+    BadgesAdminService,
+    SpecialBadgesService,
+    BadgesCronService,
+  ],
   exports: [BadgesService],
 })
 export class BadgesModule {}

@@ -289,4 +289,194 @@ describe('Badges (e2e)', () => {
       .send({})
       .expect(403);
   });
+
+  it('BDG-53 the admin creates and awards a special badge; trainers never see it; the trainee claims and shares it', async () => {
+    const c = ctx();
+    const admin = await c.loginAsAdmin();
+    const [maria, ana, iva] = await Promise.all([
+      c.trainee('Maria'),
+      c.trainee('Ana'),
+      c.trainer('Coach Iva'),
+    ]);
+    const mariaToken = await c.provisionAndLogin('trainee', maria.id);
+    const coach = await c.provisionAndLogin('trainer', iva.id);
+    const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+    const created = await c
+      .http()
+      .post('/api/badges/special')
+      .set(auth(admin))
+      .send({
+        name: '  Power for Two ',
+        description: ' Strong for two.\r\nTo the very end. ',
+      })
+      .expect(201);
+    const badge = created.body as { id: string };
+    expect(created.body).toMatchObject({
+      name: 'Power for Two',
+      description: 'Strong for two.\nTo the very end.',
+      isActive: true,
+      awardedCount: 0,
+      awards: [],
+    });
+    // No description, an unknown field, a name over 60: 400.
+    for (const bad of [
+      { name: 'X', description: '  ' },
+      { name: 'X', description: 'Y', kind: 'SPECIAL' },
+      { name: 'X'.repeat(61), description: 'Y' },
+    ]) {
+      await c
+        .http()
+        .post('/api/badges/special')
+        .set(auth(admin))
+        .send(bad)
+        .expect(400);
+    }
+    await c
+      .http()
+      .post('/api/badges/special')
+      .set(auth(coach))
+      .send({ name: 'X', description: 'Y' })
+      .expect(403);
+
+    const awarded = await c
+      .http()
+      .post(`/api/badges/special/${badge.id}/awards`)
+      .set(auth(admin))
+      .send({ traineeId: maria.id, note: ' Proud of you! ' })
+      .expect(201);
+    const award = awarded.body as { id: string };
+    expect(awarded.body).toMatchObject({
+      trainee: { id: maria.id, name: 'Maria' },
+      note: 'Proud of you!',
+      claimedAt: null,
+    });
+    await c
+      .http()
+      .post(`/api/badges/special/${badge.id}/awards`)
+      .set(auth(admin))
+      .send({ traineeId: maria.id })
+      .expect(409);
+    await c
+      .http()
+      .post(`/api/badges/special/${badge.id}/awards`)
+      .set(auth(admin))
+      .send({ traineeId: 'not-an-id' })
+      .expect(400);
+    await c
+      .http()
+      .post(`/api/badges/special/${badge.id}/awards`)
+      .set(auth(admin))
+      .send({ traineeId: ana.id, note: 'x'.repeat(301) })
+      .expect(400);
+    await c
+      .http()
+      .post(`/api/badges/special/${badge.id}/awards`)
+      .set(auth(coach))
+      .send({ traineeId: ana.id })
+      .expect(403);
+
+    // The catalogue lists it for the admin; trainers don't see it on the trainee's badges.
+    const catalogue = await c
+      .http()
+      .get('/api/badges')
+      .set(auth(admin))
+      .expect(200);
+    expect((catalogue.body as { special: { name: string }[] }).special).toEqual(
+      [expect.objectContaining({ name: 'Power for Two' })],
+    );
+    const asAdmin = await c
+      .http()
+      .get(`/api/badges/trainees/${maria.id}`)
+      .set(auth(admin))
+      .expect(200);
+    expect(asAdmin.body).toMatchObject({
+      toClaim: 1,
+      special: [{ id: award.id, name: 'Power for Two' }],
+    });
+    const asCoach = await c
+      .http()
+      .get(`/api/badges/trainees/${maria.id}`)
+      .set(auth(coach))
+      .expect(200);
+    expect(asCoach.body).toMatchObject({ toClaim: 0, special: [] });
+
+    // The trainee sees it, claims it and shares it once she shares her badges.
+    const mine = await c
+      .http()
+      .get('/api/badges/me')
+      .set(auth(mariaToken))
+      .expect(200);
+    expect(mine.body).toMatchObject({
+      special: [
+        {
+          id: award.id,
+          description: 'Strong for two.\nTo the very end.',
+          note: 'Proud of you!',
+        },
+      ],
+    });
+    await c
+      .http()
+      .post(`/api/badges/me/${award.id}/share`)
+      .set(auth(mariaToken))
+      .expect(409);
+    await c
+      .http()
+      .post(`/api/badges/me/${award.id}/claim`)
+      .set(auth(mariaToken))
+      .expect(200);
+    const refused = await c
+      .http()
+      .post(`/api/badges/me/${award.id}/share`)
+      .set(auth(mariaToken))
+      .expect(409);
+    expect(refused.body).toMatchObject({ error: 'BADGES_NOT_SHARED' });
+    await c
+      .http()
+      .put('/api/feed/settings')
+      .set(auth(mariaToken))
+      .send({ badges: 'FRIENDS' })
+      .expect(200);
+    const shared = await c
+      .http()
+      .post(`/api/badges/me/${award.id}/share`)
+      .set(auth(mariaToken))
+      .expect(200);
+    expect((shared.body as { sharedAt: string | null }).sharedAt).toEqual(
+      expect.any(String),
+    );
+
+    // A claimed award stays; an unclaimed one can be taken back; an awarded badge can't go.
+    await c
+      .http()
+      .delete(`/api/badges/awards/${award.id}`)
+      .set(auth(admin))
+      .expect(409);
+    const anas = await c
+      .http()
+      .post(`/api/badges/special/${badge.id}/awards`)
+      .set(auth(admin))
+      .send({ traineeId: ana.id })
+      .expect(201);
+    await c
+      .http()
+      .delete(`/api/badges/awards/${(anas.body as { id: string }).id}`)
+      .set(auth(admin))
+      .expect(200);
+    await c
+      .http()
+      .delete(`/api/badges/special/${badge.id}`)
+      .set(auth(admin))
+      .expect(409);
+    const details = await c
+      .http()
+      .get(`/api/badges/special/${badge.id}`)
+      .set(auth(admin))
+      .expect(200);
+    expect(details.body).toMatchObject({
+      awardedCount: 1,
+      awards: [{ id: award.id, trainee: { name: 'Maria' } }],
+    });
+  });
 });
