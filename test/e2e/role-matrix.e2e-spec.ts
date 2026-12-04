@@ -167,6 +167,7 @@ const MATRIX: Row[] = [
   r('POST /badges/me/claim-all', GUARD, GUARD, ALLOW),
   r('POST /badges/me/:id/claim', GUARD, GUARD, ALLOW),
   r('POST /badges/me/:id/share', GUARD, GUARD, ALLOW),
+  r('GET /badges/me/:id/image', GUARD, GUARD, ALLOW),
   r('GET /badges/trainees/:traineeId', ALLOW, ALLOW, GUARD),
   // The admin's: achievements, months' rules and artwork.
   r('GET /badges', ALLOW, GUARD, GUARD),
