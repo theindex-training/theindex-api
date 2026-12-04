@@ -6,7 +6,7 @@ import {
   NotificationType,
 } from '../notifications/notification-type.enum';
 import { FeedService } from '../feed/feed.service';
-import { MediaService } from '../media/media.service';
+import { MediaService, PrivateImage } from '../media/media.service';
 import { NotificationEntity } from '../notifications/notification.entity';
 import { NotificationsService } from '../notifications/notifications.service';
 import { slotStartsAt } from '../schedules/booking-rules';
@@ -1001,6 +1001,43 @@ export class BadgesService {
     return new Map(
       rows.map((r) => [`${r.badgeId}|${r.level}`, Number(r.count)]),
     );
+  }
+
+  // ---- sharing ----
+
+  /**
+   * The artwork of one of the trainee's badges (`trainee_badges` id), for the picture the app
+   * makes to share it: an achievement level's own, else its achievement's; a month's, a Grand
+   * Slam's or a special badge's own. 404 for anyone else's badge (and a special one before the
+   * launch day, which the trainee doesn't see yet), and when it has no artwork (the app draws it).
+   */
+  async artwork(
+    traineeId: string,
+    id: string,
+    now = new Date(),
+  ): Promise<PrivateImage> {
+    const row = await this.dataSource
+      .getRepository(TraineeBadgeEntity)
+      .findOne({
+        where: { id, traineeId },
+        relations: { badge: true },
+      });
+    if (
+      !row?.badge ||
+      (row.badge.kind === BadgeKind.SPECIAL &&
+        !badgesLaunched(this.launchDay, now))
+    ) {
+      throw new NotFoundException('Badge not found');
+    }
+    let mediaId = row.badge.imageMediaId;
+    if (row.badge.kind === BadgeKind.ACHIEVEMENT) {
+      const level = await this.dataSource
+        .getRepository(BadgeLevelEntity)
+        .findOne({ where: { badgeId: row.badgeId, level: row.level } });
+      mediaId = level?.imageMediaId ?? mediaId;
+    }
+    if (!mediaId) throw new NotFoundException('This badge has no artwork');
+    return this.media.openBadgeImage(mediaId);
   }
 
   // ---- claiming ----

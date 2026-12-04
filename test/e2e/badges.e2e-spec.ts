@@ -1,5 +1,13 @@
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import sharp from 'sharp';
 import { BadgesService } from '../../src/badges/badges.service';
 import { setupE2eSuite } from './e2e-app';
+
+const storageDir = mkdtempSync(join(tmpdir(), 'badges-e2e-'));
+process.env.MEDIA_STORAGE_DIR = storageDir;
+process.env.MEDIA_PUBLIC_URL = 'https://media.e2e.test';
 
 type Level = {
   level: number;
@@ -34,6 +42,7 @@ describe('Badges (e2e)', () => {
     process.env.BADGES_LAUNCH_DAY = '2026-01-01';
   });
   afterAll(() => {
+    rmSync(storageDir, { recursive: true, force: true });
     if (launchDay === undefined) delete process.env.BADGES_LAUNCH_DAY;
     else process.env.BADGES_LAUNCH_DAY = launchDay;
   });
@@ -478,5 +487,87 @@ describe('Badges (e2e)', () => {
       awardedCount: 1,
       awards: [{ id: award.id, trainee: { name: 'Maria' } }],
     });
+  });
+  it('BDG-54 a trainee gets their own badge’s artwork from the API’s address, to share it; nobody else does', async () => {
+    const c = ctx();
+    const admin = await c.loginAsAdmin();
+    const [maria, ana, iva] = await Promise.all([
+      c.trainee('Maria'),
+      c.trainee('Ana'),
+      c.trainer('Coach Iva'),
+    ]);
+    const mariaToken = await c.provisionAndLogin('trainee', maria.id);
+    const anaToken = await c.provisionAndLogin('trainee', ana.id);
+    const coach = await c.provisionAndLogin('trainer', iva.id);
+    const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+    const badge = (
+      await c
+        .http()
+        .post('/api/badges/special')
+        .set(auth(admin))
+        .send({ name: 'Power for Two', description: 'Strong for two.' })
+        .expect(201)
+    ).body as { id: string };
+    const award = (
+      await c
+        .http()
+        .post(`/api/badges/special/${badge.id}/awards`)
+        .set(auth(admin))
+        .send({ traineeId: maria.id })
+        .expect(201)
+    ).body as { id: string };
+    const path = `/api/badges/me/${award.id}/image`;
+
+    // No artwork yet: the app draws the badge.
+    const none = await c.http().get(path).set(auth(mariaToken)).expect(404);
+    expect(none.body).toMatchObject({ message: 'This badge has no artwork' });
+
+    const picture = await sharp({
+      create: {
+        width: 1000,
+        height: 1120,
+        channels: 4,
+        background: { r: 200, g: 30, b: 40, alpha: 0.5 },
+      },
+    })
+      .png()
+      .toBuffer();
+    await c
+      .http()
+      .put(`/api/badges/${badge.id}/image`)
+      .set(auth(admin))
+      .attach('file', picture, 'badge.png')
+      .expect(200);
+
+    const res = await c
+      .http()
+      .get(path)
+      .set(auth(mariaToken))
+      .buffer(true)
+      .parse((response, done) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () => done(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(res.headers['content-type']).toBe('image/webp');
+    expect(res.headers['cache-control']).toBe('private, no-cache');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(await sharp(res.body as Buffer).metadata()).toMatchObject({
+      format: 'webp',
+      width: 512,
+      hasAlpha: true,
+    });
+
+    // Another trainee's badge is 404; staff have no badges of their own (403); a bad id is 400.
+    await c.http().get(path).set(auth(anaToken)).expect(404);
+    await c.http().get(path).set(auth(coach)).expect(403);
+    await c.http().get(path).set(auth(admin)).expect(403);
+    await c
+      .http()
+      .get('/api/badges/me/not-an-id/image')
+      .set(auth(mariaToken))
+      .expect(400);
   });
 });

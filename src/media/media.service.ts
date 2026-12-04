@@ -429,6 +429,35 @@ export class MediaService {
     return result;
   }
 
+  /**
+   * A badge image's largest file (512 px wide, transparent WebP), to stream it from the API's own
+   * address: a canvas in the app can draw it then (the public media host is another origin).
+   * 404 when it isn't a badge image or its file is missing (which is logged).
+   */
+  async openBadgeImage(id: string): Promise<PrivateImage> {
+    const row = await this.repo.findOne({
+      where: { id, kind: MediaKind.BADGE_IMAGE },
+    });
+    const file = row
+      ? await this.storage(MEDIA_KINDS[MediaKind.BADGE_IMAGE].area).open(
+          row.masterPath,
+        )
+      : null;
+    if (!row || !file) {
+      if (row) {
+        this.logger.error(
+          `The file of media ${row.id} is missing: ${row.masterPath}`,
+        );
+      }
+      throw new NotFoundException('This badge has no artwork');
+    }
+    return {
+      contentType: contentTypeOf(row.masterPath),
+      size: file.size,
+      stream: file.stream,
+    };
+  }
+
   /** A profile photo original, to stream it to its owner. 404 when it (or its file) is gone. */
   async openProfilePhotoOriginal(id: string): Promise<PrivateImage> {
     const row = await this.repo.findOne({

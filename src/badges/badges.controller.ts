@@ -4,6 +4,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  Header,
   HttpCode,
   Param,
   ParseIntPipe,
@@ -12,6 +13,7 @@ import {
   Post,
   Put,
   Req,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -128,6 +130,26 @@ export class BadgesController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.special.share(traineeOf(req), id);
+  }
+
+  /**
+   * The artwork of one of the trainee's own badges, from the API's address so the app can draw
+   * it into the picture it shares (the public media host is another origin). 404 when it has
+   * none: the app draws the badge then.
+   */
+  @Get('me/:id/image')
+  @Roles(AccountRole.TRAINEE)
+  @Header('Cache-Control', 'private, no-cache')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async myImage(
+    @Req() req: AuthenticatedRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const image = await this.badges.artwork(traineeOf(req), id);
+    return new StreamableFile(image.stream, {
+      type: image.contentType,
+      length: image.size,
+    });
   }
 
   /** A trainee's badges as staff see them (read-only); only admins see the special badges. */

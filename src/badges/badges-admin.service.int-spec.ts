@@ -14,7 +14,11 @@ import { MediaEntity } from '../media/media.entity';
 import { MediaKind } from '../media/media-kind';
 import { UploadedMediaFile } from '../media/media.service';
 import { AchievementMeasure, BadgeKind, BadgeMaterial } from './badge-enums';
-import { BadgeEntity, BadgeLevelEntity } from './badge.entity';
+import {
+  BadgeEntity,
+  BadgeLevelEntity,
+  TraineeBadgeEntity,
+} from './badge.entity';
 import {
   AdminAchievementView,
   BadgesAdminService,
@@ -25,13 +29,13 @@ import { MonthlyGoal } from './monthly-goals';
 const PUBLIC_URL = 'https://media.example.test';
 
 /** A transparent PNG of the artwork's shape (1000 × 1120). */
-async function png(): Promise<UploadedMediaFile> {
+async function png(red = 200): Promise<UploadedMediaFile> {
   const buffer = await sharp({
     create: {
       width: 1000,
       height: 1120,
       channels: 4,
-      background: { r: 200, g: 30, b: 40, alpha: 0.5 },
+      background: { r: red, g: 30, b: 40, alpha: 0.5 },
     },
   })
     .png()
@@ -393,5 +397,125 @@ describe('BadgesAdminService (integration)', () => {
         admin(fx).updateYear('00000000-0000-4000-8000-000000000000', {}),
       ),
     ).toBeInstanceOf(NotFoundException);
+  });
+  it('BDG-66 a trainee’s own badge artwork for sharing: a level’s own, else its achievement’s; a month’s; 404 without one or for another’s', async () => {
+    const fx = fixtures();
+    freezeTime('2027-01-15T08:00:00Z');
+    await badges(fx).seedLibrary();
+    await badges(fx).ensureChallenges(new Date());
+    const catalogue = await admin(fx).catalogue(new Date());
+    const january = catalogue.months.find((m) => m.month === 1)!;
+    const grind = catalogue.achievements[0];
+    // Three different pictures, so each fallback can be told apart.
+    await admin(fx).setImage(january.id, null, await png(20), null);
+    await admin(fx).setImage(grind.id, null, await png(110), null);
+    await admin(fx).setImage(grind.id, 2, await png(230), null);
+    const media = fx.ds.getRepository(MediaEntity);
+    const ownOf = async (badgeId: string, level: number | null) => {
+      if (level === null) {
+        return (
+          await fx.ds
+            .getRepository(BadgeEntity)
+            .findOneByOrFail({ id: badgeId })
+        ).imageMediaId!;
+      }
+      return (
+        await fx.ds
+          .getRepository(BadgeLevelEntity)
+          .findOneByOrFail({ badgeId, level })
+      ).imageMediaId!;
+    };
+
+    const ana = await fx.trainee('Ana');
+    const bob = await fx.trainee('Bob');
+    const earned = fx.ds.getRepository(TraineeBadgeEntity);
+    const earn = (traineeId: string, badgeId: string, level: number) =>
+      earned.save(
+        earned.create({
+          traineeId,
+          badgeId,
+          level,
+          earnedAt: new Date(),
+          claimedAt: new Date(),
+        }),
+      );
+    const level1 = await earn(ana.id, grind.id, 1);
+    const level2 = await earn(ana.id, grind.id, 2);
+    const month = await earn(ana.id, january.id, 1);
+
+    const read = async (id: string, traineeId = ana.id) => {
+      const image = await badges(fx).artwork(traineeId, id);
+      const chunks: Buffer[] = [];
+      for await (const chunk of image.stream) chunks.push(chunk as Buffer);
+      const data = Buffer.concat(chunks);
+      expect(image.contentType).toBe('image/webp');
+      expect(image.size).toBe(data.length);
+      return data;
+    };
+    const file = async (mediaId: string) => {
+      const row = await media.findOneByOrFail({ id: mediaId });
+      return sharp(join(storageDir, row.masterPath)).toBuffer();
+    };
+    const same = async (data: Buffer, mediaId: string) =>
+      expect(await sharp(data).toBuffer()).toEqual(await file(mediaId));
+
+    // Level 2 has its own; level 1 falls back to the achievement's; the month has its own.
+    await same(await read(level2.id), await ownOf(grind.id, 2));
+    await same(await read(level1.id), await ownOf(grind.id, null));
+    await same(await read(month.id), await ownOf(january.id, null));
+    expect(await sharp(await read(month.id)).metadata()).toMatchObject({
+      format: 'webp',
+      width: 512,
+      hasAlpha: true,
+    });
+
+    // Someone else's badge, or an unknown one, is 404.
+    expect(
+      await rejectionOf(badges(fx).artwork(bob.id, level2.id)),
+    ).toBeInstanceOf(NotFoundException);
+    expect(
+      await rejectionOf(
+        badges(fx).artwork(ana.id, '00000000-0000-4000-8000-000000000000'),
+      ),
+    ).toBeInstanceOf(NotFoundException);
+
+    // Without artwork (the app draws it): 404.
+    await admin(fx).removeImage(grind.id, null);
+    const noArt = await rejectionOf(badges(fx).artwork(ana.id, level1.id));
+    expect(noArt).toBeInstanceOf(NotFoundException);
+    expect(noArt.message).toBe('This badge has no artwork');
+  });
+
+  it('BDG-67 a special badge’s artwork is shared only from the launch day, as the trainee sees it', async () => {
+    const fx = fixtures();
+    freezeTime('2026-12-20T08:00:00Z');
+    const special = await fx.ds.getRepository(BadgeEntity).save(
+      fx.ds.getRepository(BadgeEntity).create({
+        kind: BadgeKind.SPECIAL,
+        name: 'Power for Two',
+        description: 'Trained with a partner all year.',
+      }),
+    );
+    await admin(fx).setImage(special.id, null, await png(), null);
+    const ana = await fx.trainee('Ana');
+    const row = await fx.ds.getRepository(TraineeBadgeEntity).save(
+      fx.ds.getRepository(TraineeBadgeEntity).create({
+        traineeId: ana.id,
+        badgeId: special.id,
+        level: 1,
+        earnedAt: new Date(),
+        claimedAt: null,
+      }),
+    );
+    expect(
+      await rejectionOf(badges(fx).artwork(ana.id, row.id)),
+    ).toBeInstanceOf(NotFoundException);
+    const image = await badges(fx).artwork(
+      ana.id,
+      row.id,
+      new Date('2027-01-01T08:00:00Z'),
+    );
+    image.stream.destroy();
+    expect(image.contentType).toBe('image/webp');
   });
 });
