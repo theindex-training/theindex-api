@@ -958,6 +958,28 @@ describe('SchedulesService (integration)', () => {
       );
     });
 
+    it('one workout moved to two days at once: only the day it ends on keeps it', async () => {
+      const fx = fixtures();
+      await twoGyms(fx);
+      const workouts = fx.moduleRef.get(WorkoutsService);
+      const workout = await workouts.create(
+        { date: '2026-11-14', title: 'Helen', summary: 'Run' },
+        null,
+      );
+
+      await Promise.all([
+        workouts.update(workout.id, { date: '2026-11-12' }),
+        workouts.update(workout.id, { date: '2026-11-13' }),
+      ]);
+
+      const { date } = await workouts.get(workout.id);
+      const linked = await fx.ds
+        .getRepository(ScheduleSlotEntity)
+        .findBy({ workoutId: workout.id });
+      expect(linked.length).toBeGreaterThan(0);
+      expect(new Set(linked.map((slot) => slot.date))).toEqual(new Set([date]));
+    });
+
     it('a workout and a week saved at once: the week ends up with the workout either way', async () => {
       freezeTime(NOW);
       const fx = fixtures();

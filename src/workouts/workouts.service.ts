@@ -96,15 +96,22 @@ export class WorkoutsService {
    * without one (`scheduleLink`; null when the day didn't change).
    */
   async update(id: string, dto: UpdateWorkoutDto) {
-    const current = await this.repo.findOne({
-      where: { id },
-      select: { id: true, date: true },
-    });
-    if (!current) throw new NotFoundException('Workout not found');
+    if (!(await this.repo.exists({ where: { id } }))) {
+      throw new NotFoundException('Workout not found');
+    }
     if (dto.exerciseIds) await this.checkExercises(dto.exerciseIds);
     await this.checkSourcePdf(dto.sourcePdfId);
-    const moved = dto.date !== undefined && dto.date !== current.date;
     const scheduleLink = await this.repo.manager.transaction(async (m) => {
+      // Changes of one workout go one at a time: two moves at once to different days would
+      // otherwise both clear the old links first, and the later one would keep the trainings
+      // the earlier one just linked on its day.
+      const current = await m.findOne(WorkoutEntity, {
+        where: { id },
+        select: { id: true, date: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) throw new NotFoundException('Workout not found');
+      const moved = dto.date !== undefined && dto.date !== current.date;
       const changes: Partial<WorkoutEntity> = {};
       if (dto.date !== undefined) {
         changes.date = dto.date;
