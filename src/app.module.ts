@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AccountsModule } from './accounts/accounts.module';
+import { AppUsageModule } from './app-usage/app-usage.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ArticleCategoriesModule } from './article-categories/article-categories.module';
@@ -78,6 +79,7 @@ import { WorkoutsModule } from './workouts/workouts.module';
     AccountSetupModule,
     NotificationsModule,
     BadgesModule,
+    AppUsageModule,
   ],
   controllers: [AppController],
   providers: [AppService],

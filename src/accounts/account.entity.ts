@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 import { AccountRole } from '../common/enums/account-role.enum';
 import { AccountStatus } from '../common/enums/account-status.enum';
+import { AppPlatform } from '../app-usage/app-platform.enum';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity';
 
@@ -21,6 +22,11 @@ export type AccountRegistration = {
   instagram: string | null;
   facebook: string | null;
   tiktok: string | null;
+  /**
+   * Where the person came from, when they opened the app through a tracked link (a gym's QR
+   * poster, Instagram): the front's `?from=` (`registrationSource`). Left out otherwise.
+   */
+  source?: string;
 };
 
 @Entity('accounts')
@@ -77,6 +83,19 @@ export class AccountEntity {
   /** When the person agreed to the use of their personal data and to receiving emails. */
   @Column({ type: 'timestamptz', nullable: true })
   consentAt!: Date | null;
+
+  /**
+   * The installed app (the web app added to a home screen): when it first reported being run
+   * installed, when it last did, and on what (`POST /api/app-usage`). Null until it does.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  appInstalledAt!: Date | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  appLastSeenAt!: Date | null;
+
+  @Column({ type: 'varchar', length: 16, nullable: true })
+  appPlatform!: AppPlatform | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
