@@ -21,6 +21,7 @@ import { SubscriptionEntity } from '../subscriptions/subscription.entity';
 import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity';
 import { TrainingTimeEntity } from '../training-times/training-time.entity';
 import { WorkoutEntity } from '../workouts/workout.entity';
+import { lockWorkoutDays } from '../workouts/workout-schedule-link';
 import {
   CreateScheduleSlotDto,
   CreateScheduleWeekDto,
@@ -205,6 +206,9 @@ export class SchedulesService {
           }),
         );
         const dates = weekDates(weekStart);
+        // A workout saved on one of these days meanwhile either comes before (and is read here)
+        // or waits and finds the new trainings (`linkToDayTrainings`).
+        await lockWorkoutDays(m, dates);
         const workouts = await m
           .createQueryBuilder(WorkoutEntity, 'w')
           .select(['w.id', 'w.date'])

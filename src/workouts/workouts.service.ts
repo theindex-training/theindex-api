@@ -16,6 +16,7 @@ import {
   UpdateWorkoutDto,
 } from './dto/workout.dto';
 import { WorkoutEntity, WorkoutExerciseEntity } from './workout.entity';
+import { linkToDayTrainings } from './workout-schedule-link';
 
 /** Without a date range the list is the latest workouts, newest first. */
 export const WORKOUTS_DEFAULT_LIMIT = 60;
@@ -60,34 +61,57 @@ export class WorkoutsService {
     return present(workout);
   }
 
+  /**
+   * Creates a workout. When it is its day's only workout it also goes on that day's trainings
+   * without one (`scheduleLink` says what happened; see `linkToDayTrainings`).
+   */
   async create(dto: CreateWorkoutDto, accountId: string | null) {
     const exerciseIds = dto.exerciseIds ?? [];
     await this.checkExercises(exerciseIds);
     await this.checkSourcePdf(dto.sourcePdfId);
-    const id = await this.repo.manager.transaction(async (m) => {
-      const workout = await m.save(
-        m.create(WorkoutEntity, {
-          date: dto.date,
-          title: dto.title || null,
-          summary: dto.summary,
-          sourcePdfId: dto.sourcePdfId ?? null,
-          createdByAccountId: accountId,
-        }),
-      );
-      await writeExercises(m, workout.id, exerciseIds);
-      return workout.id;
-    });
-    return this.get(id);
+    const { id, scheduleLink } = await this.repo.manager.transaction(
+      async (m) => {
+        const workout = await m.save(
+          m.create(WorkoutEntity, {
+            date: dto.date,
+            title: dto.title || null,
+            summary: dto.summary,
+            sourcePdfId: dto.sourcePdfId ?? null,
+            createdByAccountId: accountId,
+          }),
+        );
+        await writeExercises(m, workout.id, exerciseIds);
+        return {
+          id: workout.id,
+          scheduleLink: await linkToDayTrainings(m, workout.id, dto.date),
+        };
+      },
+    );
+    return { ...(await this.get(id)), scheduleLink };
   }
 
-  /** Updates the fields sent; `exerciseIds`, when sent, replaces the list. */
+  /**
+   * Updates the fields sent; `exerciseIds`, when sent, replaces the list. Moved to another day,
+   * it leaves the old day's trainings and, as the new day's only workout, goes on its trainings
+   * without one (`scheduleLink`; null when the day didn't change).
+   */
   async update(id: string, dto: UpdateWorkoutDto) {
     if (!(await this.repo.exists({ where: { id } }))) {
       throw new NotFoundException('Workout not found');
     }
     if (dto.exerciseIds) await this.checkExercises(dto.exerciseIds);
     await this.checkSourcePdf(dto.sourcePdfId);
-    await this.repo.manager.transaction(async (m) => {
+    const scheduleLink = await this.repo.manager.transaction(async (m) => {
+      // Changes of one workout go one at a time: two moves at once to different days would
+      // otherwise both clear the old links first, and the later one would keep the trainings
+      // the earlier one just linked on its day.
+      const current = await m.findOne(WorkoutEntity, {
+        where: { id },
+        select: { id: true, date: true },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!current) throw new NotFoundException('Workout not found');
+      const moved = dto.date !== undefined && dto.date !== current.date;
       const changes: Partial<WorkoutEntity> = {};
       if (dto.date !== undefined) {
         changes.date = dto.date;
@@ -116,8 +140,11 @@ export class WorkoutsService {
         { ...changes, updatedAt: new Date() },
       );
       if (dto.exerciseIds) await writeExercises(m, id, dto.exerciseIds);
+      return moved && dto.date
+        ? await linkToDayTrainings(m, id, dto.date)
+        : null;
     });
-    return this.get(id);
+    return { ...(await this.get(id)), scheduleLink };
   }
 
   async delete(id: string) {

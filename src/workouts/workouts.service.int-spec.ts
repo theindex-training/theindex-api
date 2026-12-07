@@ -21,6 +21,13 @@ import { WorkoutsService } from './workouts.service';
 const UNKNOWN_ID = '7d1d0b8e-3c5a-4f7e-9a8b-0c1d2e3f4a5b';
 const HELEN = '3 rounds for time:\n400-m run\n21 KB swings\n12 pull-ups';
 
+/** A saved workout as `get` gives it: `scheduleLink` only comes with a create or a move. */
+function asStored<T extends { scheduleLink: unknown }>(workout: T) {
+  const stored: Partial<T> = { ...workout };
+  delete stored.scheduleLink;
+  return stored;
+}
+
 describe('WorkoutsService (integration)', () => {
   const env = { ...process.env };
   let privateDir: string;
@@ -92,8 +99,14 @@ describe('WorkoutsService (integration)', () => {
           },
           { id: c.pullUp.id, name: 'Pull-up', videoUrl: null, isActive: true },
         ],
+        // No week has trainings that day (see the schedules' specs for the rest).
+        scheduleLink: {
+          date: '2026-11-09',
+          status: 'NO_TRAININGS',
+          trainings: [],
+        },
       });
-      expect(await svc(fx).get(created.id)).toEqual(created);
+      expect(await svc(fx).get(created.id)).toEqual(asStored(created));
     });
 
     it('takes a workout without exercises and without a name', async () => {
@@ -271,7 +284,7 @@ describe('WorkoutsService (integration)', () => {
       expect(
         await rejectionOf(svc(fx).update(UNKNOWN_ID, { title: 'X' })),
       ).toBeInstanceOf(NotFoundException);
-      expect(await svc(fx).get(created.id)).toEqual(created);
+      expect(await svc(fx).get(created.id)).toEqual(asStored(created));
     });
   });
 
