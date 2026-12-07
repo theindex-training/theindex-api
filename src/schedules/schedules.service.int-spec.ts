@@ -749,4 +749,234 @@ describe('SchedulesService (integration)', () => {
       expect(await times(fx).count()).toBe(1);
     });
   });
+
+  describe('a workout saved after the week', () => {
+    /**
+     * Two gyms with a week of 9-15 Nov: Center (a draft) trains Tuesday (past), Thursday (today)
+     * and Friday; North (published) trains Thursday.
+     */
+    async function twoGyms(fx: Fixtures) {
+      freezeTime(NOW);
+      const s = await setup(fx);
+      const north = await fx.location('North');
+      const add = (gymId: string, weekday: number, trainingTimeId: string) =>
+        svc(fx).addTemplateSlot(gymId, {
+          weekday,
+          trainingTimeId,
+          trainerId: s.velcho.id,
+        });
+      await add(s.gym.id, 2, s.morning.id);
+      await add(s.gym.id, 4, s.evening.id);
+      await add(s.gym.id, 4, s.morning.id);
+      await add(s.gym.id, 5, s.morning.id);
+      await add(north.id, 4, s.morning.id);
+      await svc(fx).createWeek({ gymId: s.gym.id, week: '2026-11-12' }, null);
+      const northWeek = await svc(fx).createWeek(
+        { gymId: north.id, week: '2026-11-12' },
+        null,
+      );
+      await svc(fx).publishWeek(northWeek.week!.id, null);
+      return { ...s, north };
+    }
+
+    const workoutsOn = async (fx: Fixtures, gymId: string) =>
+      (await svc(fx).week({ gymId, week: '2026-11-12' })).slots.map(
+        (slot) =>
+          `${slot.date} ${slot.trainingTime.startTime} ${slot.workout?.title ?? '-'}`,
+      );
+
+    it("goes on its day's trainings in every gym, today and drafts included, and says which", async () => {
+      const fx = fixtures();
+      const s = await twoGyms(fx);
+
+      const created = await fx.moduleRef
+        .get(WorkoutsService)
+        .create(
+          { date: '2026-11-12', title: 'Fran', summary: 'Thrusters' },
+          null,
+        );
+
+      expect(await workoutsOn(fx, s.gym.id)).toEqual([
+        '2026-11-10 07:10:00 -',
+        '2026-11-12 07:10:00 Fran',
+        '2026-11-12 17:00:00 Fran',
+        '2026-11-13 07:10:00 -',
+      ]);
+      expect(await workoutsOn(fx, s.north.id)).toEqual([
+        '2026-11-12 07:10:00 Fran',
+      ]);
+      const center = (await svc(fx).week({ gymId: s.gym.id })).slots;
+      const north = (await svc(fx).week({ gymId: s.north.id })).slots;
+      const training = (
+        slot: (typeof center)[number],
+        gym: { id: string; name: string },
+      ) => ({
+        id: slot.id,
+        gym: { id: gym.id, name: gym.name },
+        startTime: slot.trainingTime.startTime,
+        endTime: slot.trainingTime.endTime,
+      });
+      expect(created.scheduleLink).toEqual({
+        date: '2026-11-12',
+        status: 'LINKED',
+        trainings: [
+          training(center[1], s.gym),
+          training(center[2], s.gym),
+          training(north[0], s.north),
+        ],
+      });
+      expect(center[1].trainingTime.startTime).toBe('07:10:00');
+      expect(center[2].trainingTime.startTime).toBe('17:00:00');
+    });
+
+    it('goes on the trainings of a past day too', async () => {
+      const fx = fixtures();
+      const s = await twoGyms(fx);
+
+      const created = await fx.moduleRef
+        .get(WorkoutsService)
+        .create({ date: '2026-11-10', title: 'Cindy', summary: 'AMRAP' }, null);
+
+      expect(created.scheduleLink?.status).toBe('LINKED');
+      expect((await workoutsOn(fx, s.gym.id))[0]).toBe(
+        '2026-11-10 07:10:00 Cindy',
+      );
+    });
+
+    it("a day's second workout changes nothing: the first stays on the trainings", async () => {
+      const fx = fixtures();
+      const s = await twoGyms(fx);
+      const workouts = fx.moduleRef.get(WorkoutsService);
+      await workouts.create(
+        { date: '2026-11-13', title: 'Regular', summary: 'A' },
+        null,
+      );
+
+      const second = await workouts.create(
+        { date: '2026-11-13', title: 'Competitors', summary: 'B' },
+        null,
+      );
+
+      expect(second.scheduleLink).toEqual({
+        date: '2026-11-13',
+        status: 'OTHER_WORKOUTS',
+        trainings: [],
+      });
+      expect((await workoutsOn(fx, s.gym.id))[3]).toBe(
+        '2026-11-13 07:10:00 Regular',
+      );
+    });
+
+    it('never replaces a workout a trainer chose, nor fills a training a trainer cleared while another workout is on the day', async () => {
+      const fx = fixtures();
+      const s = await twoGyms(fx);
+      const workouts = fx.moduleRef.get(WorkoutsService);
+      const regular = await workouts.create(
+        { date: '2026-11-13', title: 'Regular', summary: 'A' },
+        null,
+      );
+      const friday = (await svc(fx).week({ gymId: s.gym.id })).slots[3];
+      await svc(fx).updateSlot(friday.id, { workoutId: null });
+      const skills = await workouts.create(
+        { date: '2026-11-13', title: 'Skills', summary: 'B' },
+        null,
+      );
+      await svc(fx).updateSlot(friday.id, { workoutId: skills.id });
+
+      // Regular moves away and back: Skills is on the day, so nothing is filled or replaced.
+      await workouts.update(regular.id, { date: '2026-11-14' });
+      const back = await workouts.update(regular.id, { date: '2026-11-13' });
+
+      expect(back.scheduleLink?.status).toBe('OTHER_WORKOUTS');
+      expect((await workoutsOn(fx, s.gym.id))[3]).toBe(
+        '2026-11-13 07:10:00 Skills',
+      );
+    });
+
+    it('says when no week has trainings on the day yet', async () => {
+      const fx = fixtures();
+      await twoGyms(fx);
+
+      const created = await fx.moduleRef
+        .get(WorkoutsService)
+        .create({ date: '2026-11-14', summary: 'Rest' }, null);
+
+      expect(created.scheduleLink).toEqual({
+        date: '2026-11-14',
+        status: 'NO_TRAININGS',
+        trainings: [],
+      });
+    });
+
+    it('moved to another day, it goes on that day; other changes leave the trainings alone', async () => {
+      const fx = fixtures();
+      const s = await twoGyms(fx);
+      const workouts = fx.moduleRef.get(WorkoutsService);
+      const workout = await workouts.create(
+        { date: '2026-11-14', title: 'Helen', summary: 'Run' },
+        null,
+      );
+
+      const moved = await workouts.update(workout.id, { date: '2026-11-13' });
+      expect(moved.scheduleLink).toMatchObject({
+        date: '2026-11-13',
+        status: 'LINKED',
+        trainings: [{ gym: { name: 'Center' }, startTime: '07:10:00' }],
+      });
+      expect((await workoutsOn(fx, s.gym.id))[3]).toBe(
+        '2026-11-13 07:10:00 Helen',
+      );
+
+      // The same day again, or other fields only: nothing to link.
+      const friday = (await svc(fx).week({ gymId: s.gym.id })).slots[3];
+      await svc(fx).updateSlot(friday.id, { workoutId: null });
+      expect(
+        (await workouts.update(workout.id, { date: '2026-11-13' }))
+          .scheduleLink,
+      ).toBeNull();
+      expect(
+        (await workouts.update(workout.id, { title: 'Fran' })).scheduleLink,
+      ).toBeNull();
+      expect((await workoutsOn(fx, s.gym.id))[3]).toBe('2026-11-13 07:10:00 -');
+    });
+
+    it('two workouts of a day saved at once: exactly one goes on the trainings', async () => {
+      const fx = fixtures();
+      const s = await twoGyms(fx);
+      const workouts = fx.moduleRef.get(WorkoutsService);
+
+      const both = await Promise.all([
+        workouts.create({ date: '2026-11-13', title: 'A', summary: 'A' }, null),
+        workouts.create({ date: '2026-11-13', title: 'B', summary: 'B' }, null),
+      ]);
+
+      const statuses = both.map((w) => w.scheduleLink?.status).sort();
+      expect(statuses).toEqual(['LINKED', 'OTHER_WORKOUTS']);
+      const linked = both.find((w) => w.scheduleLink?.status === 'LINKED')!;
+      expect((await workoutsOn(fx, s.gym.id))[3]).toBe(
+        `2026-11-13 07:10:00 ${linked.title}`,
+      );
+    });
+
+    it('a workout and a week saved at once: the week ends up with the workout either way', async () => {
+      freezeTime(NOW);
+      const fx = fixtures();
+      const s = await setup(fx);
+      await svc(fx).addTemplateSlot(s.gym.id, {
+        weekday: 1,
+        trainingTimeId: s.morning.id,
+        trainerId: s.velcho.id,
+      });
+
+      await Promise.all([
+        svc(fx).createWeek({ gymId: s.gym.id, week: '2026-11-16' }, null),
+        fx.moduleRef
+          .get(WorkoutsService)
+          .create({ date: '2026-11-16', title: 'Helen', summary: 'Run' }, null),
+      ]);
+
+      const week = await svc(fx).week({ gymId: s.gym.id, week: '2026-11-16' });
+      expect(week.slots[0].workout?.title).toBe('Helen');
+    });
+  });
 });
