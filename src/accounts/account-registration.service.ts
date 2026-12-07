@@ -98,8 +98,6 @@ export class AccountRegistrationService {
         instagram: optionalText(dto.instagram) ?? null,
         facebook: optionalText(dto.facebook) ?? null,
         tiktok: optionalText(dto.tiktok) ?? null,
-        // Only when they came through a tracked link.
-        ...(dto.source ? { source: dto.source } : {}),
       },
       consentAt: new Date(),
     });

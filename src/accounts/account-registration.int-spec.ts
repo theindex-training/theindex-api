@@ -109,27 +109,6 @@ describe('Self-registration and connecting accounts (integration)', () => {
       expect(await fx.ds.getRepository(TraineeProfileEntity).count()).toBe(0);
     });
 
-    it("keeps where the person came from (the front's ?from=) only when they came through a tracked link", async () => {
-      const fx = fixtures();
-
-      const poster = await registration(fx).register(
-        registerDto({
-          email: 'poster@example.com',
-          source: 'lozenets-reception',
-        }),
-      );
-      const plain = await registration(fx).register(
-        registerDto({ email: 'plain@example.com' }),
-      );
-
-      expect((await accountRow(fx, poster.id)).registration?.source).toBe(
-        'lozenets-reception',
-      );
-      expect((await accountRow(fx, plain.id)).registration).not.toHaveProperty(
-        'source',
-      );
-    });
-
     it('refuses an email any account already has, in any case', async () => {
       const fx = fixtures();
       await fx.ds.getRepository(AccountEntity).save({

@@ -22,11 +22,6 @@ export type AccountRegistration = {
   instagram: string | null;
   facebook: string | null;
   tiktok: string | null;
-  /**
-   * Where the person came from, when they opened the app through a tracked link (a gym's QR
-   * poster, Instagram): the front's `?from=` (`registrationSource`). Left out otherwise.
-   */
-  source?: string;
 };
 
 @Entity('accounts')

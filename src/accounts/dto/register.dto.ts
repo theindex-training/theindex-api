@@ -11,7 +11,6 @@ import {
   MinLength,
 } from 'class-validator';
 import { PhoneField, SocialLinkField } from '../../common/dto/contact-fields';
-import { registrationSource } from '../registration-source';
 
 /** `POST /api/auth/register`: anyone creates their own account. */
 export class RegisterDto {
@@ -75,17 +74,6 @@ export class RegisterDto {
 
   @SocialLinkField('tiktok')
   tiktok?: string | null;
-
-  @ApiPropertyOptional({
-    example: 'lozenets-reception',
-    maxLength: 60,
-    description:
-      "Where the person came from (the front's ?from=, e.g. a gym's QR poster): lower case letters, digits and hyphens. Anything else is dropped, never refused",
-  })
-  @Transform(({ value }: { value: unknown }) => registrationSource(value))
-  @IsOptional()
-  @IsString()
-  source?: string;
 
   @ApiProperty({
     example: true,

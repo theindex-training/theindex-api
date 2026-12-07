@@ -48,41 +48,4 @@ describe('App usage (e2e)', () => {
       .send({ platform: 'DESKTOP' })
       .expect(204);
   });
-
-  it("keeps a registration's source and drops one that isn't a source, without refusing", async () => {
-    const c = ctx();
-    const body = (email: string, source: unknown) => ({
-      email,
-      password: 'my-own-pass-1',
-      confirmPassword: 'my-own-pass-1',
-      name: 'Ivan Petrov',
-      phone: '0888 123 456',
-      acceptTerms: true,
-      source,
-    });
-
-    const kept = await c
-      .http()
-      .post('/api/auth/register')
-      .send(body('poster@e2e.test', 'Lozenets-Reception'))
-      .expect(201);
-    const dropped = await c
-      .http()
-      .post('/api/auth/register')
-      .send(body('junk@e2e.test', '<script>alert(1)</script>'))
-      .expect(201);
-
-    const accounts = c.ds.getRepository(AccountEntity);
-    expect(
-      (await accounts.findOneByOrFail({ id: (kept.body as { id: string }).id }))
-        .registration?.source,
-    ).toBe('lozenets-reception');
-    expect(
-      (
-        await accounts.findOneByOrFail({
-          id: (dropped.body as { id: string }).id,
-        })
-      ).registration,
-    ).not.toHaveProperty('source');
-  });
 });
