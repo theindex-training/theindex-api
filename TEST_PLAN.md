@@ -703,7 +703,7 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 
 ## 22. App usage (new feature, tests written with it)
 - [x] **Module done** (service: `app-usage/app-usage.service.int-spec.ts`; HTTP: `test/e2e/app-usage.e2e-spec.ts` and the role matrix)
-- [x] **APP-01** [I+E] P1. `POST /app-usage` `{ platform }` (every role, 204): the first report sets `appInstalledAt`, every report `appLastSeenAt` and `appPlatform`; only the token's account changes; an unknown platform 400, no token 401.
+- [x] **APP-01** [I+E] P1. `POST /app-usage` `{ platform }` (every role, 204): a row per account and platform in `app_installs`; its first report sets `firstSeenAt` and `lastSeenAt`, a later one only `lastSeenAt`; another platform gets its own row and leaves the first as it was; only the token's account changes; the rows go with the account; an unknown platform 400, no token 401.
 
 ---
 

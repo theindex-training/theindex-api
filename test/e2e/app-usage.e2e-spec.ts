@@ -1,4 +1,4 @@
-import { AccountEntity } from '../../src/accounts/account.entity';
+import { AppInstallEntity } from '../../src/app-usage/app-install.entity';
 import { jwtPayload, messageOf, setupE2eSuite } from './e2e-app';
 
 /** APP-01 over HTTP: the installed app's report, for every role, always the token's own account. */
@@ -22,11 +22,11 @@ describe('App usage (e2e)', () => {
       .set(auth(token))
       .send({ platform: 'IOS' })
       .expect(204);
-    const row = await c.ds
-      .getRepository(AccountEntity)
-      .findOneByOrFail({ id: accountId });
-    expect(row.appPlatform).toBe('IOS');
-    expect(row.appInstalledAt).toBeInstanceOf(Date);
+    const rows = await c.ds
+      .getRepository(AppInstallEntity)
+      .findBy({ accountId });
+    expect(rows.map((row) => row.platform)).toEqual(['IOS']);
+    expect(rows[0].firstSeenAt).toBeInstanceOf(Date);
 
     const bad = await c
       .http()
