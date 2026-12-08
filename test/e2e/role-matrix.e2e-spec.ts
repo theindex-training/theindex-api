@@ -106,6 +106,9 @@ const MATRIX: Row[] = [
   r('POST /accounts/:id/link', ALLOW, GUARD, GUARD),
   r('DELETE /accounts/:id/permanent', ALLOW, GUARD, GUARD),
 
+  // The installed app's report (no platform here: 400): every role, always their own account.
+  r('POST /app-usage', ALLOW, ALLOW, ALLOW),
+
   // "My details": trainees and trainers, always their own.
   r('GET /my-profile', GUARD, ALLOW, ALLOW),
   r('PATCH /my-profile', GUARD, ALLOW, ALLOW),

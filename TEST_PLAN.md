@@ -701,6 +701,10 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **FR-09..10** [I] P1. The directory lists every member with an active profile, whatever they share (never one whose profile is inactive), by name, with search, paging and how the viewer stands, never across a block; suggestions are trainees from 3+ classes together in 90 days who share trainings with everyone, never dismissed or already asked, and none for coaches.
 - [x] **FR-E1** [E] P0. Over HTTP: an admin without a profile gets 403, a bad id or audience 400, the directory, a request and its count, accepting, a member's page with the relation, the Friends tab, a block (their page 404) and unblock. The role matrix has every `/friends` route.
 
+## 22. App usage (new feature, tests written with it)
+- [x] **Module done** (service: `app-usage/app-usage.service.int-spec.ts`; HTTP: `test/e2e/app-usage.e2e-spec.ts` and the role matrix)
+- [x] **APP-01** [I+E] P1. `POST /app-usage` `{ platform }` (every role, 204): a row per account and platform in `app_installs`; its first report sets `firstSeenAt` and `lastSeenAt`, a later one only `lastSeenAt`; another platform gets its own row and leaves the first as it was; only the token's account changes; the rows go with the account; an unknown platform 400, no token 401.
+
 ---
 
 ## Out of scope
@@ -786,6 +790,7 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | POST | `/accounts/:id/link` | ✅ | 🔒 | 🔒 |
 | DELETE | `/accounts/:id/permanent` | ✅ | 🔒 | 🔒 |
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
+| POST | `/app-usage` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / PUT / POST | `/feed`, `/feed/new-count`, `/feed/settings`, `/feed/posts/:id`, `/feed/posts/:id/hide`, `/feed/posts/:id/show` | ✅ (own view; `PUT /feed/settings` 403 without a profile) | ✅ (own view) | ✅ (own view) |
 | DELETE | `/feed/posts/:id` | ✅ | 🔒 | 🔒 |
