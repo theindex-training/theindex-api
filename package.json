@@ -45,7 +45,8 @@
     "sanitize-html": "^2.18.1",
     "sharp": "^0.35.5",
     "swagger-ui-express": "^5.0.1",
-    "typeorm": "^0.3.28"
+    "typeorm": "^0.3.28",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -60,6 +61,7 @@
     "@types/passport-local": "^1.0.38",
     "@types/sanitize-html": "^2.16.2",
     "@types/supertest": "^7.2.1",
+    "@types/web-push": "^3.6.4",
     "dotenv": "^17.2.3",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.0.1",
