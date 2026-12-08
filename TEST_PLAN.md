@@ -705,6 +705,13 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **Module done** (service: `app-usage/app-usage.service.int-spec.ts`; HTTP: `test/e2e/app-usage.e2e-spec.ts` and the role matrix)
 - [x] **APP-01** [I+E] P1. `POST /app-usage` `{ platform }` (every role, 204): a row per account and platform in `app_installs`; its first report sets `firstSeenAt` and `lastSeenAt`, a later one only `lastSeenAt`; another platform gets its own row and leaves the first as it was; only the token's account changes; the rows go with the account; an unknown platform 400, no token 401.
 
+## 23. Push notifications (new feature, tests written with it)
+- [x] **Module done** (pure: `push/push-groups.spec.ts`, `push/quiet-hours.spec.ts`, `push/push-delivery.spec.ts`, `push/push-endpoint.spec.ts`, `push/push-texts.spec.ts`; service: `push/push.service.int-spec.ts`; HTTP: `test/e2e/push.e2e-spec.ts` and the role matrix). The push services are the boundary: `test/int/push-device.ts` (`FakePushServices` records the requests and answers a chosen status; `FakeDevice` decrypts a body as a browser does, RFC 8291 with Node's crypto, so the encryption is checked independently of `web-push`).
+- [x] **PUSH-01..02** [I+E] P1. Settings start from the defaults (every group on but reactions, quiet hours 22:00–07:00) and list only the groups that reach the account (trainee, member, admin); saving keeps the groups sent and the quiet hours; a group that can't reach the account, the same start and end, or a clock that isn't HH:mm is 400 and nothing is saved.
+- [x] **PUSH-03..05** [I+E] P0. One row per device (endpoint): subscribing again updates its keys and language; another account subscribing it takes it over; only push services' https hosts and real keys are accepted (400 otherwise, e.g. a metadata address); removing and testing only the account's own devices (404).
+- [x] **PUSH-06..12** [I] P0. The sender pushes an unread notification of the last day once to each device that subscribed before it, in the device's language, with the link `/notifications/:id/open`, its tag, the unread count, a day's TTL and a topic; never twice; a group that is off skips it for good; quiet hours (Sofia clock) hold it until they end, none when off; never what was read first; a 410 forgets the device, a 500 keeps it; a notification updated again (`upsertFor`) buzzes again, at most every 15 minutes. Quiet hours, the subscribed-before rule and the 410 rule each failed when broken.
+- [x] **PUSH-13..15** [I] P1. The test push goes at once whatever the quiet hours, to one device or all; devices go with the account; without VAPID keys the settings say unavailable, devices are refused and nothing is sent.
+
 ---
 
 ## Out of scope
@@ -792,6 +799,7 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
 | POST | `/app-usage` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
+| GET / PUT / POST / DELETE | `/push/settings`, `/push/subscriptions`, `/push/subscriptions/:id`, `/push/test` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / PUT / POST | `/feed`, `/feed/new-count`, `/feed/settings`, `/feed/posts/:id`, `/feed/posts/:id/hide`, `/feed/posts/:id/show` | ✅ (own view; `PUT /feed/settings` 403 without a profile) | ✅ (own view) | ✅ (own view) |
 | DELETE | `/feed/posts/:id` | ✅ | 🔒 | 🔒 |
 | PUT / DELETE / POST | `/feed/posts/:id/reaction`, `/feed/posts/:id/comments` (POST), `/feed/posts/:id/report`, `/feed/comments/:id/report` | 🔒 (403 without a profile) | ✅ (own) | ✅ (own) |
