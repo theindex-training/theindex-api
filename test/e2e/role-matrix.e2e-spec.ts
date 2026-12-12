@@ -121,6 +121,14 @@ const MATRIX: Row[] = [
   r('GET /notifications/unread-count', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/read-all', ALLOW, ALLOW, ALLOW),
   r('POST /notifications/:id/read', ALLOW, ALLOW, ALLOW),
+
+  // Push notifications: every role, always the token's own devices and choices (no VAPID keys
+  // here, so a device or a test push is 400; another's device 404).
+  r('GET /push/settings', ALLOW, ALLOW, ALLOW),
+  r('PUT /push/settings', ALLOW, ALLOW, ALLOW),
+  r('POST /push/subscriptions', ALLOW, ALLOW, ALLOW),
+  r('DELETE /push/subscriptions/:id', ALLOW, ALLOW, ALLOW),
+  r('POST /push/test', ALLOW, ALLOW, ALLOW),
   // The members' feed: everyone reads it; only members (a profile) set what they share.
   r('GET /feed', ALLOW, ALLOW, ALLOW),
   r('GET /feed/new-count', ALLOW, ALLOW, ALLOW),

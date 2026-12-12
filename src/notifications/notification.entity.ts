@@ -46,4 +46,11 @@ export class NotificationEntity {
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;
+
+  /**
+   * When it was last pushed to the account's devices, or set aside unpushed (its push group off);
+   * null until then. A notification bumped since (`upsertFor`: a new reaction) is pushed again.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  pushedAt!: Date | null;
 }
