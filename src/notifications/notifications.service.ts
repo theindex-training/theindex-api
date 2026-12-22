@@ -202,6 +202,17 @@ export class NotificationsService {
       .delete({ accountId, type, subjectId });
   }
 
+  /** Deletes all of one account's notifications of these types. */
+  async removeAllFor(
+    manager: EntityManager,
+    accountId: string,
+    types: NotificationType[],
+  ): Promise<void> {
+    await manager
+      .getRepository(NotificationEntity)
+      .delete({ accountId, type: In(types) });
+  }
+
   private async adminIds(manager: EntityManager): Promise<string[]> {
     const admins = await manager.getRepository(AccountEntity).find({
       select: { id: true },

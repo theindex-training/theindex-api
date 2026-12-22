@@ -3,25 +3,8 @@ import { IsIn, IsOptional, IsString, IsUUID, Length } from 'class-validator';
 import { PhoneField, SocialLinkField } from '../../common/dto/contact-fields';
 import type { ProfileType } from '../account-view';
 
-/**
- * `POST /api/accounts/:id/link`: connects an account to a trainee or trainer profile, an existing
- * one (`profileId`) or a new one. The other fields are what the profile stores, as the admin
- * decided; on an existing profile, a field left out keeps its value.
- */
-export class LinkAccountDto {
-  @ApiProperty({ enum: ['trainee', 'trainer'] })
-  @IsIn(['trainee', 'trainer'])
-  profileType!: ProfileType;
-
-  @ApiPropertyOptional({
-    format: 'uuid',
-    description:
-      'An existing active profile without an account; left out to create a new profile',
-  })
-  @IsOptional()
-  @IsUUID()
-  profileId?: string;
-
+/** What a profile stores, as the admin decided; a field left out keeps its value. */
+export class ProfileDetailsDto {
   @ApiProperty({ example: 'Ivan Petrov', minLength: 2, maxLength: 100 })
   @IsString()
   @Length(2, 100)
@@ -68,4 +51,24 @@ export class LinkAccountDto {
 
   @SocialLinkField('tiktok')
   tiktok?: string | null;
+}
+
+/**
+ * `POST /api/accounts/:id/link`: connects an account to a trainee or trainer profile, an existing
+ * one (`profileId`) or a new one. The other fields are what the profile stores, as the admin
+ * decided; on an existing profile, a field left out keeps its value.
+ */
+export class LinkAccountDto extends ProfileDetailsDto {
+  @ApiProperty({ enum: ['trainee', 'trainer'] })
+  @IsIn(['trainee', 'trainer'])
+  profileType!: ProfileType;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'An existing active profile without an account; left out to create a new profile',
+  })
+  @IsOptional()
+  @IsUUID()
+  profileId?: string;
 }
