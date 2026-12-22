@@ -104,6 +104,9 @@ const MATRIX: Row[] = [
   r('GET /accounts', ALLOW, GUARD, GUARD),
   r('GET /accounts/:id/details', ALLOW, GUARD, GUARD),
   r('POST /accounts/:id/link', ALLOW, GUARD, GUARD),
+  r('GET /accounts/:id/correction', ALLOW, GUARD, GUARD),
+  r('POST /accounts/:id/relink', ALLOW, GUARD, GUARD),
+  r('POST /accounts/:id/unlink', ALLOW, GUARD, GUARD),
   r('DELETE /accounts/:id/permanent', ALLOW, GUARD, GUARD),
 
   // The installed app's report (no platform here: 400): every role, always their own account.

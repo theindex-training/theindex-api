@@ -2,6 +2,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthGuard } from '@nestjs/passport';
@@ -17,10 +18,18 @@ export const ACCOUNT_SETUP_REQUIRED = 'ACCOUNT_SETUP_REQUIRED';
 export const ACCOUNT_SETUP_MESSAGE =
   'Finish setting up your account first: choose your password and confirm your details.';
 
+/** The `error` of the 401 for a token whose account is gone or no longer has its profile. */
+export const ACCOUNT_CHANGED = 'ACCOUNT_CHANGED';
+export const ACCOUNT_CHANGED_MESSAGE =
+  'Your account’s profile has changed. Log in again.';
+
 /**
  * A valid bearer token, and then, for trainee and trainer accounts, a finished first-login setup
  * (`accounts/account-setup.ts`), except on `@AllowDuringSetup()` routes. The setup state is read
  * from the database, not the token, so a token issued before the setup existed can't skip it.
+ * The token's role and profile must still be the account's: once an admin connects the account to
+ * another profile (or disconnects or deletes it), its older tokens would still open the previous person's
+ * data, so they answer 401 and the person logs in again.
  */
 @Injectable()
 export class JwtAuthGuard extends AuthGuard('jwt') {
@@ -40,9 +49,14 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     );
     if (allowed) return true;
 
-    const user = ctx
-      .switchToHttp()
-      .getRequest<{ user?: { sub?: unknown; role?: unknown } }>().user;
+    const user = ctx.switchToHttp().getRequest<{
+      user?: {
+        sub?: unknown;
+        role?: unknown;
+        traineeProfileId?: unknown;
+        trainerProfileId?: unknown;
+      };
+    }>().user;
     if (user?.role === AccountRole.ADMIN) return true;
     if (typeof user?.sub !== 'string' || !isUUID(user.sub)) return true;
 
@@ -51,11 +65,25 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       select: {
         id: true,
         role: true,
+        traineeProfileId: true,
+        trainerProfileId: true,
         hasUpdatedInitialPassword: true,
         consentAt: true,
       },
     });
-    if (account && needsAccountSetup(account)) {
+    if (
+      !account ||
+      account.role !== user.role ||
+      account.traineeProfileId !== (user.traineeProfileId ?? null) ||
+      account.trainerProfileId !== (user.trainerProfileId ?? null)
+    ) {
+      throw new UnauthorizedException({
+        statusCode: 401,
+        error: ACCOUNT_CHANGED,
+        message: ACCOUNT_CHANGED_MESSAGE,
+      });
+    }
+    if (needsAccountSetup(account)) {
       throw new ForbiddenException({
         statusCode: 403,
         error: ACCOUNT_SETUP_REQUIRED,

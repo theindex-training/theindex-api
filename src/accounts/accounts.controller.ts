@@ -22,6 +22,7 @@ import { AccountAdminService } from './account-admin.service';
 import { AccountsService } from './accounts.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { CreateProvisionedAccountDto } from './dto/create-provisioned-account.dto';
+import { RelinkAccountDto, UnlinkAccountDto } from './dto/correct-link.dto';
 import { LinkAccountDto } from './dto/link-account.dto';
 import { ListAccountsQueryDto } from './dto/list-accounts.query.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
@@ -77,6 +78,33 @@ export class AccountsController {
   @Roles(AccountRole.ADMIN)
   link(@Param('id', ParseUUIDPipe) id: string, @Body() dto: LinkAccountDto) {
     return this.admin.link(id, dto);
+  }
+
+  /** What correcting a wrong connection starts from: the profile's details and what was done. */
+  @Get(':id/correction')
+  @Roles(AccountRole.ADMIN)
+  correction(@Param('id', ParseUUIDPipe) id: string) {
+    return this.admin.correction(id);
+  }
+
+  @Post(':id/relink')
+  @HttpCode(200)
+  @Roles(AccountRole.ADMIN)
+  relink(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RelinkAccountDto,
+  ) {
+    return this.admin.relink(id, dto);
+  }
+
+  @Post(':id/unlink')
+  @HttpCode(200)
+  @Roles(AccountRole.ADMIN)
+  unlink(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UnlinkAccountDto,
+  ) {
+    return this.admin.unlink(id, dto);
   }
 
   @Delete(':id/permanent')

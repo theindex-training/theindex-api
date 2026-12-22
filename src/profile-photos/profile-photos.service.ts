@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, MoreThanOrEqual, Repository } from 'typeorm';
 import {
   MediaService,
   PrivateImage,
@@ -188,6 +188,67 @@ export class ProfilePhotosService {
       await this.media.removeItems([row.photoMediaId, row.originalMediaId]);
     }
     return result;
+  }
+
+  /**
+   * The id of the profile's photo when it was set or changed since `since`, or is one of `ids`
+   * (moved here before, by `moveSince`); null otherwise.
+   */
+  async changedSince(
+    m: EntityManager,
+    owner: PhotoOwner,
+    { since, ids }: { since: Date; ids: string[] },
+  ): Promise<string | null> {
+    const row = await m.findOne(ProfilePhotoEntity, {
+      where: [
+        { ...whereOwner(owner), updatedAt: MoreThanOrEqual(since) },
+        { ...whereOwner(owner), id: In(ids) },
+      ],
+    });
+    return row?.id ?? null;
+  }
+
+  /**
+   * Moves a photo set in the period (see `changedSince`) to another profile, replacing one it has.
+   * Runs in the caller's transaction, which holds both profiles' locks; returns the photo moved
+   * and the replaced media items, for `removeFiles` after the commit.
+   */
+  async moveSince(
+    m: EntityManager,
+    from: PhotoOwner,
+    to: PhotoOwner,
+    period: { since: Date; ids: string[] },
+  ): Promise<{ moved: string | null; replaced: string[] }> {
+    const moved = await this.changedSince(m, from, period);
+    if (!moved) return { moved, replaced: [] };
+    const replaced = await this.takeOff(m, whereOwner(to));
+    await m.update(ProfilePhotoEntity, { id: moved }, ownerColumns(to));
+    return { moved, replaced };
+  }
+
+  /** Takes a photo set in the period off the profile; returns the media items to remove. */
+  async removeSince(
+    m: EntityManager,
+    owner: PhotoOwner,
+    period: { since: Date; ids: string[] },
+  ): Promise<string[]> {
+    return (await this.changedSince(m, owner, period))
+      ? this.takeOff(m, whereOwner(owner))
+      : [];
+  }
+
+  async removeFiles(mediaIds: string[]): Promise<void> {
+    if (mediaIds.length) await this.media.removeItems(mediaIds);
+  }
+
+  private async takeOff(
+    m: EntityManager,
+    where: ReturnType<typeof whereOwner>,
+  ): Promise<string[]> {
+    const row = await m.findOne(ProfilePhotoEntity, { where });
+    if (!row) return [];
+    await m.delete(ProfilePhotoEntity, { id: row.id });
+    return [row.photoMediaId, row.originalMediaId];
   }
 
   /** The thumbnail URLs of the given profiles' photos (profiles without one are left out). */

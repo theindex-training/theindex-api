@@ -189,22 +189,22 @@ export class E2eContext {
   }
 
   /**
-   * Signs a token with the app's own JwtService for payload edge cases the
-   * real login can't produce (e.g. TRAINEE with `traineeProfileId: null`).
+   * Stores a set-up account that is connected to no profile and signs its token with the app's own
+   * JwtService: the real login refuses such an account, but the routes check for the profile too.
    */
-  signToken(payload: {
-    sub?: string;
-    email?: string;
-    role: Role;
-    trainerProfileId?: string | null;
-    traineeProfileId?: string | null;
-  }): string {
-    return this.app.get(JwtService).sign({
-      sub: '00000000-0000-4000-8000-000000000000',
+  async signTokenWithoutProfile(role: Role): Promise<string> {
+    const { id } = await this.ds.getRepository(AccountEntity).save({
       email: 'signed@e2e.test',
+      role: AccountRole[role],
+      hasUpdatedInitialPassword: true,
+      consentAt: new Date(),
+    });
+    return this.app.get(JwtService).sign({
+      sub: id,
+      email: 'signed@e2e.test',
+      role,
       trainerProfileId: null,
       traineeProfileId: null,
-      ...payload,
     });
   }
 

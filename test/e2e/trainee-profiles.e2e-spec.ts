@@ -198,7 +198,7 @@ describe('Trainee profiles (e2e)', () => {
 
     it('TRN-09 TRAINEE token without traineeProfileId -> 403 "Trainee profile is not linked to account"', async () => {
       const c = ctx();
-      const token = c.signToken({ role: 'TRAINEE', traineeProfileId: null });
+      const token = await c.signTokenWithoutProfile('TRAINEE');
 
       const res = await c
         .http()

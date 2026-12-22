@@ -289,7 +289,7 @@ describe('Subscriptions (e2e)', () => {
     it('SUB-41 TRAINEE token with traineeProfileId null -> 403', async () => {
       const c = ctx();
       const { own } = await seedTwoTrainees();
-      const token = c.signToken({ role: 'TRAINEE', traineeProfileId: null });
+      const token = await c.signTokenWithoutProfile('TRAINEE');
 
       const res = await c
         .http()

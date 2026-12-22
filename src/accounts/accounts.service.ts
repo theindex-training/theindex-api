@@ -15,6 +15,7 @@ import { AccountEntity } from './account.entity';
 import { CreateProvisionedAccountDto } from './dto/create-provisioned-account.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { UpdateAccountDto } from './dto/update-account.dto';
+import { ProfileBeforeLink, profileDetails } from './profile-details';
 
 @Injectable()
 export class AccountsService {
@@ -108,6 +109,8 @@ export class AccountsService {
       acc.status = AccountStatus.DISABLED;
       acc.trainerProfileId = null;
       acc.traineeProfileId = null;
+      acc.linkedAt = null;
+      acc.profileBeforeLink = null;
 
       return accountRepo.save(acc);
     });
@@ -254,6 +257,8 @@ export class AccountsService {
           status: dto.status,
           trainerProfileId: trainer.id,
           traineeProfileId: null,
+          linkedAt: new Date(),
+          profileBeforeLink: beforeLink('trainer', trainer),
         });
 
         let saved: AccountEntity;
@@ -288,6 +293,8 @@ export class AccountsService {
           status: dto.status,
           traineeProfileId: trainee.id,
           trainerProfileId: null,
+          linkedAt: new Date(),
+          profileBeforeLink: beforeLink('trainee', trainee),
         });
 
         let saved: AccountEntity;
@@ -307,4 +314,16 @@ export class AccountsService {
       throw new BadRequestException('Invalid profile type');
     });
   }
+}
+
+/** The profile as it is now, before its account's first login changes it. */
+function beforeLink(
+  profileType: ProfileBeforeLink['profileType'],
+  profile: TraineeProfileEntity | TrainerProfileEntity,
+): ProfileBeforeLink {
+  return {
+    profileType,
+    profileId: profile.id,
+    details: profileDetails(profile),
+  };
 }

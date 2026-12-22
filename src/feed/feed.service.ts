@@ -420,6 +420,41 @@ export class FeedService {
   }
 
   /**
+   * Badges an account claimed on a profile that wasn't its person's: they leave its posts, and a
+   * post with none left goes.
+   */
+  async badgesUnclaimed(
+    m: EntityManager,
+    accountId: string,
+    traineeBadgeIds: string[],
+  ): Promise<void> {
+    const gone = new Set(traineeBadgeIds);
+    const posts = await m.find(FeedPostEntity, {
+      where: { type: FeedPostType.BADGES, actorAccountId: accountId },
+    });
+    const empty: string[] = [];
+    for (const post of posts) {
+      const badges = (post.params.badges as BadgeRef[] | undefined) ?? [];
+      const left = badges.filter((b) => !gone.has(b.traineeBadgeId));
+      if (left.length === badges.length) continue;
+      if (!left.length) {
+        empty.push(post.id);
+        continue;
+      }
+      // The subject is one of the post's badges, and unique: its owner's claim posts it again.
+      await m.update(
+        FeedPostEntity,
+        { id: post.id },
+        {
+          subjectId: left[0].traineeBadgeId,
+          params: { ...post.params, badges: left },
+        },
+      );
+    }
+    await this.deletePosts(m, empty);
+  }
+
+  /**
    * A result was logged: a post when it is the person's best of that benchmark (Rx and scaled
    * apart), the first included. An earlier record's post stays when this one beats it.
    */

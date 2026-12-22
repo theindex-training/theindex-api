@@ -313,7 +313,7 @@ describe('Auth (e2e)', () => {
     });
 
     // CHARACTERIZATION: possibly unintended
-    it('AUTH-09 a token stays valid after its account is DISABLED or deleted (no DB check)', async () => {
+    it('AUTH-09 a token stops working once its account is deactivated (its profile is taken off) or deleted', async () => {
       const c = ctx();
       const admin = await c.loginAsAdmin();
       const trainee = await c.trainee('Ivan');
@@ -332,30 +332,26 @@ describe('Auth (e2e)', () => {
       expect(stored.status).toBe(AccountStatus.DISABLED);
       expect(stored.traineeProfileId).toBeNull();
 
-      // The old token still works, with the profile claim it was issued with.
+      // The token names a profile the account no longer has (JwtAuthGuard, ACC-31).
+      for (const path of [
+        `/api/trainees/${trainee.id}/subscriptions`,
+        '/api/trainees/me/training-insights',
+      ]) {
+        const refused = await c
+          .http()
+          .get(path)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(401);
+        expect(refused.body).toMatchObject({ error: 'ACCOUNT_CHANGED' });
+      }
+
+      // Nor does it work again once the account is gone.
+      await c.ds.getRepository(AccountEntity).delete({ id: accountId });
       await c
         .http()
         .get(`/api/trainees/${trainee.id}/subscriptions`)
         .set('Authorization', `Bearer ${token}`)
-        .expect(200);
-      await c
-        .http()
-        .get('/api/trainees/me/training-insights')
-        .set('Authorization', `Bearer ${token}`)
-        .expect(200);
-
-      // Even with the account row gone.
-      await c.ds.getRepository(AccountEntity).delete({ id: accountId });
-      const me = await c
-        .http()
-        .get('/api/auth/me')
-        .set('Authorization', `Bearer ${token}`)
-        .expect(200);
-      expect(me.body).toMatchObject({
-        sub: accountId,
-        role: 'TRAINEE',
-        traineeProfileId: trainee.id,
-      });
+        .expect(401);
     });
   });
 });

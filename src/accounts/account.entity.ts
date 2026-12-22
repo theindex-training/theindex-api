@@ -12,6 +12,7 @@ import { AccountRole } from '../common/enums/account-role.enum';
 import { AccountStatus } from '../common/enums/account-status.enum';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity';
+import type { ProfileBeforeLink } from './profile-details';
 
 export type AccountRegistration = {
   name: string;
@@ -77,6 +78,20 @@ export class AccountEntity {
   /** When the person agreed to the use of their personal data and to receiving emails. */
   @Column({ type: 'timestamptz', nullable: true })
   consentAt!: Date | null;
+
+  /**
+   * When the account was connected to its profile; null while it isn't, and for accounts connected
+   * before this was kept (their `createdAt` stands in for it).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  linkedAt!: Date | null;
+
+  /**
+   * The profile as it was before the account was connected to it, to undo a wrong connection.
+   * Null while not connected, and for accounts connected before this was kept.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  profileBeforeLink!: ProfileBeforeLink | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt!: Date;

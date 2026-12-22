@@ -11,17 +11,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
 import { EntityManager, In, Repository } from 'typeorm';
 import { AccountRole } from '../common/enums/account-role.enum';
-import {
-  normalizePhone,
-  optionalText,
-  socialLinksPatch,
-} from '../common/utils/contact.util';
 import { violatedUniqueIndex } from '../common/utils/db-errors';
 import { containsPattern } from '../common/utils/like.util';
 import { GymLocationEntity } from '../gym-locations/gym-location.entity';
-import { homeGymId } from '../gym-locations/home-gym.util';
 import { GymSubscriptionEntity } from '../gym-subscriptions/gym-subscription.entity';
-import { activeGymSubscriptionId } from '../gym-subscriptions/gym-subscription.util';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import { TrainerProfileEntity } from '../trainer-profiles/trainer-profile.entity';
 import { AccountEntity } from './account.entity';
@@ -31,15 +24,44 @@ import {
   accountView,
   isLinked,
   Named,
+  ProfileType,
   registrationRefs,
 } from './account-view';
+import { RelinkAccountDto, UnlinkAccountDto } from './dto/correct-link.dto';
 import { LinkAccountDto } from './dto/link-account.dto';
 import { ListAccountsQueryDto } from './dto/list-accounts.query.dto';
+import {
+  LinkPeriod,
+  ProfileActivity,
+  ProfileActivityService,
+  ProfileRef,
+} from './profile-activity.service';
+import {
+  applyProfileDetails,
+  profileDetails,
+  ProfileDetails,
+} from './profile-details';
+
+/** What an admin needs to correct a wrong connection. */
+export type AccountCorrection = {
+  profileId: string;
+  profileType: ProfileType;
+  /** Null for accounts connected before this was kept. */
+  linkedAt: Date | null;
+  /** Connecting the account created the profile, so there are no earlier details. */
+  createdByLink: boolean;
+  /** What the profile stores now. */
+  current: ProfileDetails;
+  /** What it stored before the account was connected; null when that isn't known. */
+  before: ProfileDetails | null;
+  /** What the person did on the profile since. */
+  activity: ProfileActivity;
+};
 
 /**
  * The admin's Accounts page: the accounts (self-registered ones waiting to be connected first),
- * connecting an account to a trainee or trainer profile, and deleting an account that was never
- * connected.
+ * connecting an account to a trainee or trainer profile, correcting a wrong connection, and
+ * deleting an account that isn't connected.
  */
 @Injectable()
 export class AccountAdminService {
@@ -49,6 +71,7 @@ export class AccountAdminService {
     private readonly photos: ProfilePhotosService,
     private readonly notifications: NotificationsService,
     private readonly feed: FeedService,
+    private readonly activity: ProfileActivityService,
   ) {}
 
   async list(query: ListAccountsQueryDto): Promise<AccountView[]> {
@@ -95,17 +118,9 @@ export class AccountAdminService {
    * The profile stores the fields the admin sent, and the account takes the profile's role.
    */
   async link(id: string, dto: LinkAccountDto): Promise<AccountView> {
-    if (dto.profileType === 'trainer' && dto.gymSubscriptionId) {
-      throw new BadRequestException('Trainers have no gym subscription');
-    }
-
     try {
       await this.repo.manager.transaction(async (m) => {
-        const acc = await m.findOne(AccountEntity, {
-          where: { id },
-          lock: { mode: 'pessimistic_write' },
-        });
-        if (!acc) throw new NotFoundException('Account not found');
+        const acc = await this.lockAccount(m, id);
         if (acc.role === AccountRole.ADMIN) {
           throw new BadRequestException(
             'Admin accounts cannot be connected to a profile',
@@ -116,17 +131,7 @@ export class AccountAdminService {
             'Account is already connected to a profile',
           );
         }
-
-        if (dto.profileType === 'trainee') {
-          const trainee = await this.traineeToLink(m, dto, acc.id);
-          acc.role = AccountRole.TRAINEE;
-          acc.traineeProfileId = trainee.id;
-        } else {
-          const trainer = await this.trainerToLink(m, dto, acc.id);
-          acc.role = AccountRole.TRAINER;
-          acc.trainerProfileId = trainer.id;
-        }
-        await m.save(acc);
+        await this.connect(m, acc, dto);
         await this.feed.memberJoined(m, acc.id);
         // Done, whichever admin did it: read for every admin.
         await this.notifications.resolve(
@@ -136,26 +141,94 @@ export class AccountAdminService {
         );
       });
     } catch (error) {
-      // A concurrent link of the same profile: the unique indexes decide.
-      if (violatedUniqueIndex(error)) {
-        throw new ConflictException(
-          `This ${dto.profileType} already has an account`,
-        );
-      }
-      throw error;
+      throw profileTaken(error, dto.profileType);
     }
 
+    return this.details(id);
+  }
+
+  /** What correcting the account's connection starts from. */
+  async correction(id: string): Promise<AccountCorrection> {
+    const m = this.repo.manager;
+    const acc = await this.load(m, id);
+    const profile = linkedProfile(acc);
+    if (!profile) {
+      throw new ConflictException('Account is not connected to a profile');
+    }
+    return {
+      profileId: profile.id,
+      profileType: profile.type,
+      linkedAt: acc.linkedAt,
+      createdByLink:
+        acc.profileBeforeLink?.profileId === profile.id &&
+        !acc.profileBeforeLink.details,
+      current: profileDetails((acc.traineeProfile ?? acc.trainerProfile)!),
+      before: detailsBefore(acc, profile),
+      activity: await this.activity.summary(m, profile, linkPeriod(acc)),
+    };
+  }
+
+  /**
+   * Corrects a wrong connection in one step: the account leaves its profile, which gets the
+   * details the admin sent (`previous`), and is connected to another one as `link` does. What the
+   * person did on the wrong profile moves along (`ProfileActivityService`). Their tokens name the
+   * wrong profile, so `JwtAuthGuard` signs them out.
+   */
+  async relink(id: string, dto: RelinkAccountDto): Promise<AccountView> {
+    try {
+      const { files, from, to } = await this.repo.manager.transaction(
+        async (m) => {
+          const acc = await this.lockAccount(m, id);
+          if (dto.profileId === dto.currentProfileId) {
+            throw new ConflictException(
+              'Account is already connected to this profile',
+            );
+          }
+          const { from, period } = await this.disconnect(m, acc, dto);
+          const to = await this.connect(m, acc, dto);
+          const { moved, files } = await this.activity.move(
+            m,
+            acc.id,
+            from,
+            to,
+            period,
+          );
+          acc.profileBeforeLink = { ...acc.profileBeforeLink!, moved };
+          await m.save(acc);
+          return { files, from, to };
+        },
+      );
+      await this.activity.finish(files, [from, to]);
+    } catch (error) {
+      throw profileTaken(error, dto.profileType);
+    }
+    return this.details(id);
+  }
+
+  /**
+   * Disconnects the account, which then waits to be connected again, as after registering. The
+   * profile gets the details the admin sent (`previous`).
+   */
+  async unlink(id: string, dto: UnlinkAccountDto): Promise<AccountView> {
+    const { files, from } = await this.repo.manager.transaction(async (m) => {
+      const acc = await this.lockAccount(m, id);
+      const { from, period } = await this.disconnect(m, acc, dto);
+      acc.role = AccountRole.TRAINEE;
+      acc.traineeProfileId = null;
+      acc.trainerProfileId = null;
+      acc.linkedAt = null;
+      acc.profileBeforeLink = null;
+      await m.save(acc);
+      return { files: await this.activity.leave(m, id, from, period), from };
+    });
+    await this.activity.finish(files, [from]);
     return this.details(id);
   }
 
   /** Deletes an account for good; only one that was never connected (or was disconnected). */
   async deletePermanently(id: string) {
     return this.repo.manager.transaction(async (m) => {
-      const acc = await m.findOne(AccountEntity, {
-        where: { id },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!acc) throw new NotFoundException('Account not found');
+      const acc = await this.lockAccount(m, id);
       if (acc.role === AccountRole.ADMIN) {
         throw new ConflictException('Admin accounts cannot be deleted');
       }
@@ -216,101 +289,151 @@ export class AccountAdminService {
     return accounts.map((acc) => accountView(acc, lookups));
   }
 
-  private async traineeToLink(
+  /**
+   * Puts the account on the profile the admin picked (an active one without an account) or on a
+   * new one, with the details they decided, and remembers what the profile had before.
+   */
+  private async connect(
     m: EntityManager,
+    acc: AccountEntity,
     dto: LinkAccountDto,
-    accountId: string,
-  ) {
-    let trainee: TraineeProfileEntity;
-    if (dto.profileId) {
-      const found = await m.findOne(TraineeProfileEntity, {
-        where: { id: dto.profileId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!found) throw new NotFoundException('Trainee not found');
-      if (!found.isActive) {
-        throw new BadRequestException('Trainee profile is inactive');
-      }
-      if (found.accountId) {
-        throw new ConflictException('This trainee already has an account');
-      }
-      trainee = found;
-    } else {
-      trainee = m.create(TraineeProfileEntity, {
-        nickname: null,
-        phone: null,
-        gymSubscriptionId: null,
-        preferredGymId: null,
-        instagram: null,
-        facebook: null,
-        tiktok: null,
-        isActive: true,
-      });
-    }
+  ): Promise<ProfileRef> {
+    const type = dto.profileType;
+    const profile = await this.profileToLink(m, type, dto.profileId);
+    const details = dto.profileId ? profileDetails(profile) : null;
+    await applyProfileDetails(m, profile, dto);
+    profile.accountId = acc.id;
+    await m.save(profile);
 
-    trainee.name = dto.name.trim();
-    const nickname = optionalText(dto.nickname);
-    if (nickname !== undefined) trainee.nickname = nickname;
-    if (dto.phone !== undefined) {
-      trainee.phone = dto.phone === null ? null : normalizePhone(dto.phone);
-    }
-    const gymSubscriptionId = await activeGymSubscriptionId(
-      m,
-      dto.gymSubscriptionId,
-    );
-    if (gymSubscriptionId !== undefined) {
-      trainee.gymSubscriptionId = gymSubscriptionId;
-    }
-    const preferredGymId = await homeGymId(m, dto.homeGymId);
-    if (preferredGymId !== undefined) trainee.preferredGymId = preferredGymId;
-    Object.assign(trainee, socialLinksPatch(dto));
-    trainee.accountId = accountId;
-
-    return m.save(trainee);
+    acc.role = type === 'trainee' ? AccountRole.TRAINEE : AccountRole.TRAINER;
+    acc.traineeProfileId = type === 'trainee' ? profile.id : null;
+    acc.trainerProfileId = type === 'trainer' ? profile.id : null;
+    acc.linkedAt = new Date();
+    acc.profileBeforeLink = {
+      profileType: type,
+      profileId: profile.id,
+      details,
+    };
+    await m.save(acc);
+    return { type, id: profile.id };
   }
 
-  private async trainerToLink(
+  private async profileToLink(
     m: EntityManager,
-    dto: LinkAccountDto,
-    accountId: string,
-  ) {
-    let trainer: TrainerProfileEntity;
-    if (dto.profileId) {
-      const found = await m.findOne(TrainerProfileEntity, {
-        where: { id: dto.profileId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      if (!found) throw new NotFoundException('Trainer not found');
-      if (!found.isActive) {
-        throw new BadRequestException('Trainer profile is inactive');
-      }
-      if (found.accountId) {
-        throw new ConflictException('This trainer already has an account');
-      }
-      trainer = found;
-    } else {
-      trainer = m.create(TrainerProfileEntity, {
-        nickname: null,
-        phone: null,
-        primaryGymId: null,
-        instagram: null,
-        facebook: null,
-        tiktok: null,
-        isActive: true,
-      });
+    type: ProfileType,
+    profileId: string | undefined,
+  ): Promise<TraineeProfileEntity | TrainerProfileEntity> {
+    const contacts = {
+      nickname: null,
+      phone: null,
+      instagram: null,
+      facebook: null,
+      tiktok: null,
+      isActive: true,
+    };
+    if (!profileId) {
+      return type === 'trainee'
+        ? m.create(TraineeProfileEntity, {
+            ...contacts,
+            gymSubscriptionId: null,
+            preferredGymId: null,
+          })
+        : m.create(TrainerProfileEntity, { ...contacts, primaryGymId: null });
     }
-
-    trainer.name = dto.name.trim();
-    const nickname = optionalText(dto.nickname);
-    if (nickname !== undefined) trainer.nickname = nickname;
-    if (dto.phone !== undefined) {
-      trainer.phone = dto.phone === null ? null : normalizePhone(dto.phone);
+    const found = await this.lockProfile(m, { type, id: profileId });
+    const name = type === 'trainee' ? 'Trainee' : 'Trainer';
+    if (!found) throw new NotFoundException(`${name} not found`);
+    if (!found.isActive) {
+      throw new BadRequestException(`${name} profile is inactive`);
     }
-    const primaryGymId = await homeGymId(m, dto.homeGymId);
-    if (primaryGymId !== undefined) trainer.primaryGymId = primaryGymId;
-    Object.assign(trainer, socialLinksPatch(dto));
-    trainer.accountId = accountId;
-
-    return m.save(trainer);
+    if (found.accountId) {
+      throw new ConflictException(`This ${type} already has an account`);
+    }
+    return found;
   }
+
+  private lockProfile(
+    m: EntityManager,
+    { type, id }: ProfileRef,
+  ): Promise<TraineeProfileEntity | TrainerProfileEntity | null> {
+    const options = {
+      where: { id },
+      lock: { mode: 'pessimistic_write' as const },
+    };
+    return type === 'trainee'
+      ? m.findOne(TraineeProfileEntity, options)
+      : m.findOne(TrainerProfileEntity, options);
+  }
+
+  /**
+   * Takes the account off its profile, which gets the details the admin sent. The caller saves
+   * the account. Returns the profile and what on it is the person's.
+   */
+  private async disconnect(
+    m: EntityManager,
+    acc: AccountEntity,
+    dto: UnlinkAccountDto,
+  ): Promise<{ from: ProfileRef; period: LinkPeriod }> {
+    if (acc.role === AccountRole.ADMIN) {
+      throw new BadRequestException(
+        "An admin account's profile cannot be changed",
+      );
+    }
+    const from = linkedProfile(acc);
+    if (!from) {
+      throw new ConflictException('Account is not connected to a profile');
+    }
+    if (from.id !== dto.currentProfileId) {
+      throw new ConflictException(
+        'The account was connected to another profile meanwhile. Reload it and try again.',
+      );
+    }
+    const profile = (await this.lockProfile(m, from))!;
+    if (dto.previous) {
+      const before = detailsBefore(acc, from);
+      await applyProfileDetails(m, profile, dto.previous, [
+        profileDetails(profile),
+        ...(before ? [before] : []),
+      ]);
+    }
+    if (profile.accountId === acc.id) profile.accountId = null;
+    await m.save(profile);
+    return { from, period: linkPeriod(acc) };
+  }
+
+  private async lockAccount(m: EntityManager, id: string) {
+    const acc = await m.findOne(AccountEntity, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!acc) throw new NotFoundException('Account not found');
+    return acc;
+  }
+}
+
+function linkedProfile(acc: AccountEntity): ProfileRef | null {
+  if (acc.traineeProfileId) {
+    return { type: 'trainee', id: acc.traineeProfileId };
+  }
+  return acc.trainerProfileId
+    ? { type: 'trainer', id: acc.trainerProfileId }
+    : null;
+}
+
+/** An account connected before `linkedAt` was kept did nothing before it existed. */
+const linkPeriod = (acc: AccountEntity): LinkPeriod => ({
+  since: acc.linkedAt ?? acc.createdAt,
+  ids: acc.profileBeforeLink?.moved ?? [],
+});
+
+function detailsBefore(acc: AccountEntity, profile: ProfileRef) {
+  const before = acc.profileBeforeLink;
+  return before?.profileId === profile.id ? before.details : null;
+}
+
+/** A concurrent link of the same profile: the unique indexes decide. */
+function profileTaken(error: unknown, type: ProfileType): unknown {
+  return violatedUniqueIndex(error)
+    ? new ConflictException(`This ${type} already has an account`)
+    : error;
 }

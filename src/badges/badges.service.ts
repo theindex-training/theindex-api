@@ -1,5 +1,11 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { DataSource, EntityManager, In, IsNull } from 'typeorm';
+import {
+  DataSource,
+  EntityManager,
+  In,
+  IsNull,
+  MoreThanOrEqual,
+} from 'typeorm';
 import { AttendanceEntity } from '../attendance/attendance.entity';
 import {
   BADGE_NOTIFICATION_TYPES,
@@ -1108,6 +1114,31 @@ export class BadgesService {
         })),
       };
     });
+  }
+
+  /**
+   * Badges claimed since `since` by an account that was wrongly connected to the trainee wait to
+   * be claimed again, by the trainee's own person, and leave that account's feed posts.
+   */
+  async unclaimSince(
+    m: EntityManager,
+    traineeId: string,
+    accountId: string,
+    since: Date,
+  ): Promise<void> {
+    await lockTrainee(m, traineeId);
+    const rows = await m.find(TraineeBadgeEntity, {
+      select: { id: true },
+      where: { traineeId, claimedAt: MoreThanOrEqual(since) },
+    });
+    if (!rows.length) return;
+    const ids = rows.map((r) => r.id);
+    await m.update(
+      TraineeBadgeEntity,
+      { id: In(ids) },
+      { claimedAt: null, sharedAt: null },
+    );
+    await this.feed.badgesUnclaimed(m, accountId, ids);
   }
 
   /**
