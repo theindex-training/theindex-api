@@ -131,6 +131,20 @@ describe('Correcting a wrong connection (e2e)', () => {
       .post('/api/auth/login')
       .send({ email: 'ivan@e2e.test', password: PASSWORD })
       .expect(403);
+
+    // Deleting the account that now waits must not open the wrong profile again.
+    await c
+      .http()
+      .delete(`/api/accounts/${id}/permanent`)
+      .set(auth(admin))
+      .expect((r) => expect(r.status).toBeLessThan(300));
+    for (const path of [
+      '/api/benchmark-results/mine',
+      `/api/trainees/${georgi.id}/subscriptions`,
+    ]) {
+      const refused = await c.http().get(path).set(auth(token)).expect(401);
+      expect(refused.body).toMatchObject({ error: 'ACCOUNT_CHANGED' });
+    }
   });
 
   it('ACC-28 checks the body, the previous details too', async () => {

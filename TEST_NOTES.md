@@ -10,11 +10,11 @@ Ordered by impact (money and data integrity first).
 - Why it looks unintended: every money route that matters (cash register, settlement generate/finalize/delete, trainer CRUD) is ADMIN-only, so TRAINER is clearly meant to be the less trusted role. This path turns any trainer account into a full admin.
 - Impact / who would notice: the owner. A trainer (or anyone with a trainer's password) can take over the admin account, move cash, delete settlements and lock the owner out. Combined with the next entry, revoking access afterwards doesn't end an open session. Open question Q5.
 
-## auth: a JWT stays valid after its account is deleted, or disabled by status only
-- Test: `test/e2e/auth.e2e-spec.ts` > `AUTH-09 a token stops working once its account is deactivated (its profile is taken off); one of a deleted account still works`
-- Current behavior: `JwtAuthGuard` compares a trainee's or trainer's token with the account's role and profiles in the database, so a token stops working (401 `ACCOUNT_CHANGED`) once the account is deactivated (`DELETE /api/accounts/:id` takes its profile off), disconnected or connected to another profile (ACC-31). It doesn't check that the account exists, nor its `status`: after the row is deleted, or after `PATCH /api/accounts/:id { status: 'DISABLED' }`, the token keeps working until it expires. ADMIN tokens aren't compared at all.
+## auth: a JWT stays valid after its account is disabled by status only
+- Test: `test/e2e/auth.e2e-spec.ts` > `AUTH-09 a token stops working once its account is deactivated (its profile is taken off) or deleted`
+- Current behavior: `JwtAuthGuard` compares a trainee's or trainer's token with the account's role and profiles in the database, so a token stops working (401 `ACCOUNT_CHANGED`) once the account is deactivated (`DELETE /api/accounts/:id` takes its profile off), disconnected, connected to another profile or deleted (ACC-31). It doesn't check its `status`: after `PATCH /api/accounts/:id { status: 'DISABLED' }`, the token keeps working until it expires. ADMIN tokens aren't compared at all, a deleted admin's included.
 - Why it looks unintended: disabling an account by its status is expected to revoke access; it only blocks new logins.
-- Impact / who would notice: an admin who disables an account through the API's `PATCH` (no page does); accounts are only deleted for good while they have no profile, so their tokens name none.
+- Impact / who would notice: an admin who disables an account through the API's `PATCH` (no page does).
 
 ## attendance: concurrent creates on the same PUNCH subscription can deadlock (500)
 - Test: `src/attendance/attendance.service.int-spec.ts` > `ATT-09 parallel creates on a 1-credit sub: exactly one PAID, credits never < 0, the loser is UNPAID or fails with a deadlock`

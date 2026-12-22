@@ -313,7 +313,7 @@ describe('Auth (e2e)', () => {
     });
 
     // CHARACTERIZATION: possibly unintended
-    it('AUTH-09 a token stops working once its account is deactivated (its profile is taken off); one of a deleted account still works', async () => {
+    it('AUTH-09 a token stops working once its account is deactivated (its profile is taken off) or deleted', async () => {
       const c = ctx();
       const admin = await c.loginAsAdmin();
       const trainee = await c.trainee('Ivan');
@@ -345,13 +345,13 @@ describe('Auth (e2e)', () => {
         expect(refused.body).toMatchObject({ error: 'ACCOUNT_CHANGED' });
       }
 
-      // CHARACTERIZATION: possibly unintended. With the account row gone nothing is compared.
+      // Nor does it work again once the account is gone.
       await c.ds.getRepository(AccountEntity).delete({ id: accountId });
       await c
         .http()
         .get(`/api/trainees/${trainee.id}/subscriptions`)
         .set('Authorization', `Bearer ${token}`)
-        .expect(200);
+        .expect(401);
     });
   });
 });

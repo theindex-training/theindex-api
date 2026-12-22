@@ -337,7 +337,7 @@ describe('Settlements (e2e)', () => {
     it('SET-41 TRAINER token without trainerProfileId -> 403 "Trainer profile is required for this action"', async () => {
       const c = ctx();
       const { settlementId } = await seedDecember();
-      const token = c.signToken({ role: 'TRAINER', trainerProfileId: null });
+      const token = await c.signTokenWithoutProfile('TRAINER');
 
       const res = await c
         .http()
@@ -372,7 +372,7 @@ describe('Settlements (e2e)', () => {
     it('SET-42 TRAINER allocations without trainerProfileId -> 403', async () => {
       const c = ctx();
       const { settlementId } = await seedDecember();
-      const token = c.signToken({ role: 'TRAINER', trainerProfileId: null });
+      const token = await c.signTokenWithoutProfile('TRAINER');
 
       const res = await c
         .http()

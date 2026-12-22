@@ -18,7 +18,7 @@ export const ACCOUNT_SETUP_REQUIRED = 'ACCOUNT_SETUP_REQUIRED';
 export const ACCOUNT_SETUP_MESSAGE =
   'Finish setting up your account first: choose your password and confirm your details.';
 
-/** The `error` of the 401 for a token that names a profile the account no longer has. */
+/** The `error` of the 401 for a token whose account is gone or no longer has its profile. */
 export const ACCOUNT_CHANGED = 'ACCOUNT_CHANGED';
 export const ACCOUNT_CHANGED_MESSAGE =
   'Your account’s profile has changed. Log in again.';
@@ -28,7 +28,7 @@ export const ACCOUNT_CHANGED_MESSAGE =
  * (`accounts/account-setup.ts`), except on `@AllowDuringSetup()` routes. The setup state is read
  * from the database, not the token, so a token issued before the setup existed can't skip it.
  * The token's role and profile must still be the account's: once an admin connects the account to
- * another profile (or disconnects it), its older tokens would still open the previous person's
+ * another profile (or disconnects or deletes it), its older tokens would still open the previous person's
  * data, so they answer 401 and the person logs in again.
  */
 @Injectable()
@@ -72,10 +72,10 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
       },
     });
     if (
-      account &&
-      (account.role !== user.role ||
-        account.traineeProfileId !== (user.traineeProfileId ?? null) ||
-        account.trainerProfileId !== (user.trainerProfileId ?? null))
+      !account ||
+      account.role !== user.role ||
+      account.traineeProfileId !== (user.traineeProfileId ?? null) ||
+      account.trainerProfileId !== (user.trainerProfileId ?? null)
     ) {
       throw new UnauthorizedException({
         statusCode: 401,
@@ -83,7 +83,7 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
         message: ACCOUNT_CHANGED_MESSAGE,
       });
     }
-    if (account && needsAccountSetup(account)) {
+    if (needsAccountSetup(account)) {
       throw new ForbiddenException({
         statusCode: 403,
         error: ACCOUNT_SETUP_REQUIRED,
