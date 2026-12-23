@@ -118,6 +118,14 @@ const MEASURES: Record<PushLang, Record<string, [string, string]>> = {
   },
 };
 
+/** What feedback is about, [bg, en] (theindex-front `enums.feedbackCategory`). */
+const FEEDBACK_CATEGORIES: Record<string, [string, string]> = {
+  DEFECT: ['Проблем', 'Problem'],
+  QUESTION: ['Въпрос', 'Question'],
+  FEATURE_REQUEST: ['Предложение', 'Feature request'],
+  OTHER: ['Друго', 'Other'],
+};
+
 /** A month's goal; older notifications (before goals) counted trainings. */
 const goalOf = (p: Params): string => {
   const goal = str(p['goal']);
@@ -556,6 +564,42 @@ export function pushText(
           ? 'Вече виждате споделеното с приятели един на друг.'
           : 'You now see what you share with friends.',
       };
+    case NotificationType.FEEDBACK_SUBMITTED: {
+      const category = FEEDBACK_CATEGORIES[str(p['category'])];
+      const name = str(p['name']);
+      const excerpt = str(p['excerpt']);
+      return {
+        title: category
+          ? bg
+            ? `Нова обратна връзка: ${category[0]}`
+            : `New feedback: ${category[1]}`
+          : bg
+            ? 'Нова обратна връзка'
+            : 'New feedback',
+        body: lines(
+          name ? (bg ? `От ${name}` : `From ${name}`) : '',
+          excerpt ? quoted(excerpt, lang) : '',
+        ),
+      };
+    }
+    case NotificationType.FEEDBACK_CLOSED: {
+      const excerpt = str(p['excerpt']);
+      const reply = str(p['reply']);
+      const declined = p['status'] === 'DECLINED';
+      return {
+        title: bg
+          ? declined
+            ? 'Обратната ви връзка е отказана'
+            : 'Обратната ви връзка е разгледана'
+          : declined
+            ? 'Your feedback was declined'
+            : 'Your feedback was addressed',
+        body: lines(
+          excerpt ? quoted(excerpt, lang) : '',
+          reply ? (bg ? `Отговор: ${reply}` : `Reply: ${reply}`) : '',
+        ),
+      };
+    }
     default:
       return { title: bg ? 'Известие' : 'Notification', body: '' };
   }

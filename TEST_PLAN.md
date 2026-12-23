@@ -719,6 +719,13 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **PUSH-06..12** [I] P0. The sender pushes an unread notification of the last day once to each device that subscribed before it, in the device's language, with the link `/notifications/:id/open`, its tag, the unread count, a day's TTL and a topic; never twice; a group that is off skips it for good; quiet hours (Sofia clock) hold it until they end, none when off; never what was read first; a 410 forgets the device, a 500 keeps it; a notification updated again (`upsertFor`) buzzes again, at most every 15 minutes. Quiet hours, the subscribed-before rule and the 410 rule each failed when broken.
 - [x] **PUSH-13..15** [I] P1. The test push goes at once whatever the quiet hours, to one device or all; devices go with the account; without VAPID keys the settings say unavailable, devices are refused and nothing is sent.
 
+## 24. Feedback (new feature, tests written with it)
+- [x] **Module done** (service: `feedback/feedback.service.int-spec.ts`; HTTP: `test/e2e/feedback.e2e-spec.ts` and the role matrix; push: `push/push-groups.spec.ts`, `push/push-texts.spec.ts`)
+- [x] **FB-01..02** [I] P0. Sent feedback is stored as new with its sender, category and text, and every active admin is told once; an admin's own tells only the other admins, and closing it tells nobody.
+- [x] **FB-03..06** [I] P0. Addressing or declining it (with or without a reply) tells the sender the outcome and reads the notification for every admin; opening it again takes the sender's notification back and keeps the reply for the admins only; closing a closed one or opening an open one is 409 and changes nothing.
+- [x] **FB-07..08** [I] P1. Admins page through everyone's, newest first, by status, and a sender gets only their own; the sender shows with their profile's present name and photo, and once the account is deleted the item stays with the name it was sent with.
+- [x] **FB-E1..E2** [E] P1. The whole way over HTTP, trainee to admin and back; an empty or too long text, an unknown category and a status from the sender are 400.
+
 ---
 
 ## Out of scope
@@ -806,6 +813,8 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | GET / PATCH | `/my-profile` | 🔒 | ✅ (own) | ✅ (own) |
 | POST | `/app-usage` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / POST | `/notifications`, `/notifications/unread-count`, `/notifications/read-all`, `/notifications/:id/read` | ✅ (own) | ✅ (own) | ✅ (own) |
+| POST / GET | `/feedback` (POST), `/feedback/mine` | ✅ (own) | ✅ (own) | ✅ (own) |
+| GET / PATCH | `/feedback` (GET), `/feedback/:id` | ✅ | 🔒 | 🔒 |
 | GET / PUT / POST / DELETE | `/push/settings`, `/push/subscriptions`, `/push/subscriptions/:id`, `/push/test` | ✅ (own) | ✅ (own) | ✅ (own) |
 | GET / PUT / POST | `/feed`, `/feed/new-count`, `/feed/settings`, `/feed/posts/:id`, `/feed/posts/:id/hide`, `/feed/posts/:id/show` | ✅ (own view; `PUT /feed/settings` 403 without a profile) | ✅ (own view) | ✅ (own view) |
 | DELETE | `/feed/posts/:id` | ✅ | 🔒 | 🔒 |

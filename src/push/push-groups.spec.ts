@@ -45,20 +45,27 @@ describe('push groups', () => {
         PushGroup.FRIENDS,
         PushGroup.COMMENTS,
         PushGroup.REACTIONS,
+        PushGroup.FEEDBACK,
       ]);
     });
 
-    it('gives a trainer only the feed member groups', () => {
+    it('gives a trainer the feed member groups and feedback', () => {
       expect(
         applicableGroups(account(AccountRole.TRAINER, { trainer: true })),
-      ).toEqual([PushGroup.FRIENDS, PushGroup.COMMENTS, PushGroup.REACTIONS]);
+      ).toEqual([
+        PushGroup.FRIENDS,
+        PushGroup.COMMENTS,
+        PushGroup.REACTIONS,
+        PushGroup.FEEDBACK,
+      ]);
     });
 
-    it('gives an admin without a profile only the admin groups', () => {
+    it('gives an admin without a profile the admin groups and feedback', () => {
       expect(applicableGroups(account(AccountRole.ADMIN))).toEqual([
         PushGroup.ACCOUNTS,
         PushGroup.SETTLEMENTS,
         PushGroup.REPORTS,
+        PushGroup.FEEDBACK,
       ]);
     });
 
@@ -72,6 +79,7 @@ describe('push groups', () => {
         PushGroup.ACCOUNTS,
         PushGroup.SETTLEMENTS,
         PushGroup.REPORTS,
+        PushGroup.FEEDBACK,
       ]);
     });
   });

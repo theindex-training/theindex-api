@@ -18,6 +18,7 @@ export enum PushGroup {
   ACCOUNTS = 'ACCOUNTS',
   SETTLEMENTS = 'SETTLEMENTS',
   REPORTS = 'REPORTS',
+  FEEDBACK = 'FEEDBACK',
 }
 
 /** The settings page's order. */
@@ -42,6 +43,8 @@ export const GROUP_OF_TYPE: Partial<Record<NotificationType, PushGroup>> = {
   [NotificationType.ACCOUNT_WAITING]: PushGroup.ACCOUNTS,
   [NotificationType.SETTLEMENT_READY]: PushGroup.SETTLEMENTS,
   [NotificationType.FEED_REPORTED]: PushGroup.REPORTS,
+  [NotificationType.FEEDBACK_SUBMITTED]: PushGroup.FEEDBACK,
+  [NotificationType.FEEDBACK_CLOSED]: PushGroup.FEEDBACK,
 };
 
 /** On until the person says otherwise; reactions come often, so they start off. */
@@ -56,6 +59,7 @@ export const DEFAULT_GROUPS: Record<PushGroup, boolean> = {
   [PushGroup.ACCOUNTS]: true,
   [PushGroup.SETTLEMENTS]: true,
   [PushGroup.REPORTS]: true,
+  [PushGroup.FEEDBACK]: true,
 };
 
 const TRAINEE_GROUPS = [
@@ -77,7 +81,7 @@ const ADMIN_GROUPS = [
 
 /**
  * The groups that can reach an account, in the settings page's order: a trainee profile's (an
- * admin's too, when connected to one), a feed member's, an admin's.
+ * admin's too, when connected to one), a feed member's, an admin's, and everyone's feedback.
  */
 export function applicableGroups(account: {
   role: AccountRole;
@@ -85,7 +89,7 @@ export function applicableGroups(account: {
   traineeProfileId: string | null;
   trainerProfileId: string | null;
 }): PushGroup[] {
-  const groups = new Set<PushGroup>();
+  const groups = new Set<PushGroup>([PushGroup.FEEDBACK]);
   if (account.traineeProfileId) TRAINEE_GROUPS.forEach((g) => groups.add(g));
   if (memberProfileOf(account)) MEMBER_GROUPS.forEach((g) => groups.add(g));
   if (account.role === AccountRole.ADMIN) {

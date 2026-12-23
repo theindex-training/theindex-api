@@ -112,6 +112,13 @@ const MATRIX: Row[] = [
   // The installed app's report (no platform here: 400): every role, always their own account.
   r('POST /app-usage', ALLOW, ALLOW, ALLOW),
 
+  // Feedback: every role sends and reads their own, admins read everyone's and close it.
+  r('POST /feedback', ALLOW, ALLOW, ALLOW),
+  r('GET /feedback/mine', ALLOW, ALLOW, ALLOW),
+  r('GET /feedback', ALLOW, GUARD, GUARD),
+  r('GET /feedback/:id', ALLOW, GUARD, GUARD),
+  r('PATCH /feedback/:id', ALLOW, GUARD, GUARD),
+
   // "My details": trainees and trainers, always their own.
   r('GET /my-profile', GUARD, ALLOW, ALLOW),
   r('PATCH /my-profile', GUARD, ALLOW, ALLOW),
