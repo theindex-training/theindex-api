@@ -67,6 +67,16 @@ export enum NotificationType {
    * A member: someone accepted their friend request (subject: that member's account): `{ name }`.
    */
   FRIEND_ACCEPTED = 'FRIEND_ACCEPTED',
+  /**
+   * ADMIN: someone sent feedback (subject: the feedback): `{ category, name, excerpt }`. Not the
+   * admin who sent it. Read for every admin once one of them closes it.
+   */
+  FEEDBACK_SUBMITTED = 'FEEDBACK_SUBMITTED',
+  /**
+   * Any role: an admin addressed or declined their feedback (subject: the feedback):
+   * `{ status, excerpt, reply }`. Deleted when it is opened again.
+   */
+  FEEDBACK_CLOSED = 'FEEDBACK_CLOSED',
 }
 
 /** The types about earned badges, read once the badges are claimed and removed with them. */

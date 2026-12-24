@@ -118,13 +118,19 @@ describe('PushService (integration)', () => {
         { group: PushGroup.FRIENDS, enabled: true },
         { group: PushGroup.COMMENTS, enabled: true },
         { group: PushGroup.REACTIONS, enabled: false },
+        { group: PushGroup.FEEDBACK, enabled: true },
       ],
       quietHours: { enabled: true, start: '22:00', end: '07:00' },
       devices: [],
     });
     expect(
       (await push(fx).settings(admin.id)).groups.map((g) => g.group),
-    ).toEqual([PushGroup.ACCOUNTS, PushGroup.SETTLEMENTS, PushGroup.REPORTS]);
+    ).toEqual([
+      PushGroup.ACCOUNTS,
+      PushGroup.SETTLEMENTS,
+      PushGroup.REPORTS,
+      PushGroup.FEEDBACK,
+    ]);
   });
 
   it('PUSH-02: saves the groups sent and the quiet hours, and refuses what can’t apply', async () => {

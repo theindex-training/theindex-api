@@ -96,16 +96,18 @@ export class NotificationsService {
     );
   }
 
-  /** Notifies every active admin account. */
+  /** Notifies every active admin account, but `exceptAccountId` (who did it themselves). */
   async notifyAdmins(
     manager: EntityManager,
     type: NotificationType,
     subjectId: string,
     params: Record<string, unknown>,
+    exceptAccountId?: string,
   ): Promise<void> {
+    const admins = await this.adminIds(manager);
     await this.insert(
       manager,
-      await this.adminIds(manager),
+      admins.filter((id) => id !== exceptAccountId),
       type,
       subjectId,
       params,

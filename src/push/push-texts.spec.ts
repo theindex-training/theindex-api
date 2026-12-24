@@ -124,6 +124,42 @@ describe('pushText', () => {
     );
   });
 
+  it('says what feedback an admin got, and what became of it to its sender', () => {
+    const sent = {
+      category: 'FEATURE_REQUEST',
+      name: 'Ana Ivanova',
+      excerpt: 'A dark logo',
+    };
+    expect(pushText(NotificationType.FEEDBACK_SUBMITTED, sent, 'en')).toEqual({
+      title: 'New feedback: Feature request',
+      body: 'From Ana Ivanova\n“A dark logo”',
+    });
+    expect(pushText(NotificationType.FEEDBACK_SUBMITTED, sent, 'bg')).toEqual({
+      title: 'Нова обратна връзка: Предложение',
+      body: 'От Ana Ivanova\n„A dark logo“',
+    });
+    expect(
+      pushText(
+        NotificationType.FEEDBACK_CLOSED,
+        { status: 'ADDRESSED', excerpt: 'A dark logo', reply: 'It is in' },
+        'en',
+      ),
+    ).toEqual({
+      title: 'Your feedback was addressed',
+      body: '“A dark logo”\nReply: It is in',
+    });
+    expect(
+      pushText(
+        NotificationType.FEEDBACK_CLOSED,
+        { status: 'DECLINED', excerpt: 'A dark logo', reply: null },
+        'bg',
+      ),
+    ).toEqual({
+      title: 'Обратната ви връзка е отказана',
+      body: '„A dark logo“',
+    });
+  });
+
   it('falls back to a plain title for an unknown type', () => {
     expect(pushText('SOMETHING_NEW', null, 'en')).toEqual({
       title: 'Notification',
