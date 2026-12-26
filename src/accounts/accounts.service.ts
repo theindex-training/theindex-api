@@ -77,11 +77,13 @@ export class AccountsService {
       acc.email = email;
     }
 
-    if (dto.status !== undefined && dto.status !== acc.status) {
-      if (dto.status === AccountStatus.ACTIVE) {
+    if (dto.status !== undefined) {
+      if (dto.status !== acc.status && dto.status === AccountStatus.ACTIVE) {
         await this.assertProfileKept(acc);
       }
       acc.status = dto.status;
+      // Staff decided it now, even when a deleted profile had already blocked the account:
+      // restoring the profile won't undo a deactivation of theirs.
       acc.blockedWithProfile = false;
     }
 

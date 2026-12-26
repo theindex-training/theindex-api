@@ -141,6 +141,19 @@ describe('Deleting and restoring profiles (integration)', () => {
       }
     });
 
+    it('that staff deactivate after the deletion stays deactivated after a restore', async () => {
+      const fx = fixtures();
+      for (const p of await people(fx)) {
+        await p.service.remove(p.id);
+        await accounts(fx).deactivate(p.account.id);
+        await p.service.restore(p.id);
+        expect(await accountRow(fx, p.account.id)).toMatchObject({
+          status: AccountStatus.DISABLED,
+          blockedWithProfile: false,
+        });
+      }
+    });
+
     it('of anyone else is left alone, and an admin is never blocked', async () => {
       const fx = fixtures();
       const [ana, velcho] = await people(fx);
