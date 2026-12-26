@@ -329,6 +329,8 @@ export class PushService {
             AND EXISTS (
               SELECT 1 FROM push_subscriptions s
                WHERE s."accountId" = n."accountId" AND s."createdAt" <= n."createdAt")
+            AND EXISTS (
+              SELECT 1 FROM accounts a WHERE a.id = n."accountId" AND a.status = 'ACTIVE')
           ORDER BY n."createdAt" ASC, n.id ASC
           LIMIT ${BATCH}`,
         [

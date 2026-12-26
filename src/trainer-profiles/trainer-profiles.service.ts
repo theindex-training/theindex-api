@@ -2,12 +2,18 @@ import { normalizePhone, socialLinksPatch } from '../common/utils/contact.util';
 import { homeGymId } from '../gym-locations/home-gym.util';
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  blockAccountsOfDeletedProfiles,
+  unblockAccountOfProfile,
+} from '../accounts/profile-block';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
+import { TrainerAssignments, trainerAssignments } from '../schedules/upcoming';
 import { CreateTrainerDto } from './dto/create-trainer.dto';
 import { UpdateTrainerDto } from './dto/update-trainer.dto';
 import { TrainerProfileEntity } from './trainer-profile.entity';
@@ -76,7 +82,7 @@ export class TrainerProfilesService {
       name: dto.name.trim(),
       nickname: dto.nickname?.trim() ?? null,
       accountId: dto.accountId ?? null,
-      isActive: dto.isActive ?? true,
+      isActive: true,
       phone: dto.phone ? normalizePhone(dto.phone) : null,
       instagram: null,
       facebook: null,
@@ -95,8 +101,6 @@ export class TrainerProfilesService {
     if (dto.nickname !== undefined) {
       trainer.nickname = dto.nickname === null ? null : dto.nickname.trim();
     }
-
-    if (dto.isActive !== undefined) trainer.isActive = dto.isActive;
 
     if (dto.phone !== undefined) {
       trainer.phone = dto.phone === null ? null : normalizePhone(dto.phone);
@@ -130,13 +134,56 @@ export class TrainerProfilesService {
     return this.trainerRepo.save(trainer);
   }
 
-  async deactivate(id: string) {
-    const trainer = await this.getById(id);
-    trainer.isActive = false;
-    return this.trainerRepo.save(trainer);
+  /** What someone else must take over before the trainer can be deleted. */
+  async assignments(id: string): Promise<TrainerAssignments> {
+    await this.getById(id);
+    return trainerAssignments(this.trainerRepo.manager, id);
   }
 
-  /** Deletes the profile for good, and its profile photo's files with it. */
+  /**
+   * Deletes the trainer: hidden wherever people are listed or picked, with their attendance and
+   * payouts kept (a report still pays them). Refused (409) while they lead an upcoming training or
+   * are in a weekly template (`assignments`). Their account can't sign in (`profile-block.ts`).
+   */
+  async remove(id: string) {
+    return this.trainerRepo.manager.transaction(async (m) => {
+      const trainer = await this.lock(m, id);
+      if (!trainer.isActive) return trainer;
+      const { trainings, template } = await trainerAssignments(m, id);
+      if (trainings.length || template.length) {
+        throw new ConflictException(
+          'This trainer still has upcoming trainings or a place in a weekly template. Give them to another trainer first.',
+        );
+      }
+      trainer.isActive = false;
+      const saved = await m.save(trainer);
+      await blockAccountsOfDeletedProfiles(m, id);
+      return saved;
+    });
+  }
+
+  /** Brings a deleted trainer back; their account can sign in again if deleting blocked it. */
+  async restore(id: string) {
+    return this.trainerRepo.manager.transaction(async (m) => {
+      const trainer = await this.lock(m, id);
+      if (trainer.isActive) return trainer;
+      trainer.isActive = true;
+      const saved = await m.save(trainer);
+      await unblockAccountOfProfile(m, id);
+      return saved;
+    });
+  }
+
+  private async lock(m: EntityManager, id: string) {
+    const trainer = await m.findOne(TrainerProfileEntity, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!trainer) throw new NotFoundException('Trainer not found');
+    return trainer;
+  }
+
+  /** Deletes the profile for good (no route does), and its profile photo's files with it. */
   async hardDelete(id: string) {
     const trainer = await this.getById(id);
     await this.photos.deleteWithProfile({ trainerProfileId: trainer.id }, (m) =>

@@ -119,9 +119,10 @@ export class AccountsController {
     return this.accounts.sanitize(acc);
   }
 
+  /** Deactivates it: nobody signs in with it, but it stays connected to its profile. */
   @Delete(':id')
-  async delete(@Param('id') id: string) {
-    const acc = await this.accounts.delete(id);
+  async deactivate(@Param('id') id: string) {
+    const acc = await this.accounts.deactivate(id);
     return this.accounts.sanitize(acc);
   }
 

@@ -160,8 +160,7 @@ export class AttendanceService {
     const trainer = await this.trainerRepo.findOne({
       where: { id: dto.trainerId, isActive: true },
     });
-    if (!trainer)
-      throw new BadRequestException('Trainer not found or inactive');
+    if (!trainer) throw new BadRequestException('Trainer not found or deleted');
 
     // Validate trainees exist + active
     const trainees = await this.traineeRepo.findByIds(traineeIds);
@@ -172,7 +171,7 @@ export class AttendanceService {
     const invalidTraineeIds = traineeIds.filter((id) => !activeSet.has(id));
     if (invalidTraineeIds.length > 0) {
       throw new BadRequestException({
-        message: 'Some trainees are missing or inactive',
+        message: 'Some trainees are missing or deleted',
         invalidTraineeIds,
       });
     }
@@ -279,6 +278,7 @@ export class AttendanceService {
 
     const [trainees, lastTrainingRaw, activeSubscriptions] = await Promise.all([
       this.traineeRepo.find({
+        where: { isActive: true },
         order: { name: 'ASC', nickname: 'ASC' },
       }),
       this.attRepo
@@ -354,6 +354,7 @@ export class AttendanceService {
 
     const [trainees, lastTrainingRaw, subscriptions] = await Promise.all([
       this.traineeRepo.find({
+        where: { isActive: true },
         order: { name: 'ASC', nickname: 'ASC' },
       }),
       this.attRepo
@@ -933,10 +934,8 @@ export class AttendanceService {
       locationRepo.findOne({ where: { id: locationId, isActive: true } }),
     ]);
 
-    if (!trainee)
-      throw new BadRequestException('Trainee not found or inactive');
-    if (!trainer)
-      throw new BadRequestException('Trainer not found or inactive');
+    if (!trainee) throw new BadRequestException('Trainee not found or deleted');
+    if (!trainer) throw new BadRequestException('Trainer not found or deleted');
     if (!location) {
       throw new BadRequestException('Location not found or inactive');
     }

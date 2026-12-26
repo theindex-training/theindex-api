@@ -727,13 +727,17 @@ async function resolveTrainingTime(
   return null;
 }
 
-/** A trainer newly put on a slot must exist and be active. */
+/**
+ * A trainer newly put on a slot must exist and not be deleted. Locked, so one being deleted
+ * meanwhile (`TrainerProfilesService.remove`) can't end up with a training.
+ */
 async function checkTrainer(m: EntityManager, trainerId: string) {
   const trainer = await m.findOne(TrainerProfileEntity, {
     where: { id: trainerId },
+    lock: { mode: 'pessimistic_read' },
   });
   if (!trainer) throw new BadRequestException('Unknown trainer');
-  if (!trainer.isActive) throw new BadRequestException('Trainer is inactive');
+  if (!trainer.isActive) throw new BadRequestException('Trainer is deleted');
 }
 
 /** A slot's workout must be one of the same day. */

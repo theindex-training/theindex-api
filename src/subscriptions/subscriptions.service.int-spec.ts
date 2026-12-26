@@ -181,8 +181,8 @@ describe('SubscriptionsService (integration)', () => {
       const inactiveTrainee = await fx.trainee('Gone', { isActive: false });
 
       const cases: Array<[string, string, string]> = [
-        [inactiveTrainee.id, plan.id, 'Trainee not found or inactive'],
-        [randomUUID(), plan.id, 'Trainee not found or inactive'],
+        [inactiveTrainee.id, plan.id, 'Trainee not found or deleted'],
+        [randomUUID(), plan.id, 'Trainee not found or deleted'],
         [trainee.id, inactivePlan.id, 'Plan not found or inactive'],
         [trainee.id, randomUUID(), 'Plan not found or inactive'],
       ];
@@ -197,7 +197,7 @@ describe('SubscriptionsService (integration)', () => {
         .getRepository(TraineeProfileEntity)
         .update(trainee.id, { isActive: false });
       expect((await rejectionOf(fx.buy(trainee.id, plan.id))).message).toBe(
-        'Trainee not found or inactive',
+        'Trainee not found or deleted',
       );
 
       expect(await fx.subscriptionRows()).toHaveLength(0);
@@ -480,7 +480,7 @@ describe('SubscriptionsService (integration)', () => {
         fx.subscriptions.previewForTrainee(gone.id, { planId: plan.id }),
       );
       expect(noTrainee).toBeInstanceOf(BadRequestException);
-      expect(noTrainee.message).toBe('Trainee not found or inactive');
+      expect(noTrainee.message).toBe('Trainee not found or deleted');
 
       const free = await fx.subscriptions.previewForTrainee(trainee.id, {
         planId: plan.id,

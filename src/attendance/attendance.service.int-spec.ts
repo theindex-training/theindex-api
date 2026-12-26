@@ -157,11 +157,11 @@ describe('AttendanceService write path (integration)', () => {
           badTrainee.id,
           badTrainer.id,
           badLoc.id,
-          'Trainee not found or inactive',
+          'Trainee not found or deleted',
         ],
-        [randomUUID(), trainer.id, loc.id, 'Trainee not found or inactive'],
-        [trainee.id, badTrainer.id, badLoc.id, 'Trainer not found or inactive'],
-        [trainee.id, randomUUID(), loc.id, 'Trainer not found or inactive'],
+        [randomUUID(), trainer.id, loc.id, 'Trainee not found or deleted'],
+        [trainee.id, badTrainer.id, badLoc.id, 'Trainer not found or deleted'],
+        [trainee.id, randomUUID(), loc.id, 'Trainer not found or deleted'],
         [trainee.id, trainer.id, badLoc.id, 'Location not found or inactive'],
         [
           trainee.id,
@@ -353,7 +353,7 @@ describe('AttendanceService write path (integration)', () => {
 
       expect(err).toBeInstanceOf(BadRequestException);
       expect((err as BadRequestException).getResponse()).toEqual({
-        message: 'Some trainees are missing or inactive',
+        message: 'Some trainees are missing or deleted',
         invalidTraineeIds: [inactive.id, missing],
       });
       expect(await fx.attendanceRows()).toHaveLength(0);
@@ -380,10 +380,10 @@ describe('AttendanceService write path (integration)', () => {
         );
 
       expect((await batch(badTrainer.id, [missing], badLoc.id)).message).toBe(
-        'Trainer not found or inactive',
+        'Trainer not found or deleted',
       );
       expect((await batch(trainer.id, [missing], badLoc.id)).message).toBe(
-        'Some trainees are missing or inactive',
+        'Some trainees are missing or deleted',
       );
       expect((await batch(trainer.id, [trainee.id], badLoc.id)).message).toBe(
         'Location not found or inactive',
@@ -755,7 +755,7 @@ describe('AttendanceService write path (integration)', () => {
         );
 
       expect((await preview(badTrainer.id, [missing], badLoc.id)).message).toBe(
-        'Trainer not found or inactive',
+        'Trainer not found or deleted',
       );
       const err = await preview(
         trainer.id,
@@ -764,7 +764,7 @@ describe('AttendanceService write path (integration)', () => {
       );
       expect(err).toBeInstanceOf(BadRequestException);
       expect((err as BadRequestException).getResponse()).toEqual({
-        message: 'Some trainees are missing or inactive',
+        message: 'Some trainees are missing or deleted',
         invalidTraineeIds: [inactive.id, missing],
       });
       expect((await preview(trainer.id, [ana.id], badLoc.id)).message).toBe(

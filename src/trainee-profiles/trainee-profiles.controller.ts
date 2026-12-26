@@ -4,6 +4,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -62,9 +63,18 @@ export class TraineeProfilesController {
     return this.traineesService.update(id, dto);
   }
 
+  /** A soft delete: the trainee is hidden, and everything recorded for them stays. */
   @Delete(':id')
+  @Roles(AccountRole.ADMIN)
   remove(@Param('id') id: string) {
-    return this.traineesService.deactivate(id);
+    return this.traineesService.remove(id);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(200)
+  @Roles(AccountRole.ADMIN)
+  restore(@Param('id') id: string) {
+    return this.traineesService.restore(id);
   }
 
   @Get(':id/overview')

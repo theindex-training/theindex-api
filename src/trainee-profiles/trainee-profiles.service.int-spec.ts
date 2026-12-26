@@ -5,12 +5,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
-import { authImports, decodeVerifiedJwt } from '../../test/int/auth-setup';
+import { authImports } from '../../test/int/auth-setup';
 import { freezeTime } from '../../test/int/clock';
 import { Fixtures, rejectionOf } from '../../test/int/fixtures';
 import { setupIntegrationSuite } from '../../test/int/test-app';
 import { AccountEntity } from '../accounts/account.entity';
-import { AuthService } from '../auth/auth.service';
 import { GymSubscriptionEntity } from '../gym-subscriptions/gym-subscription.entity';
 import { AccountRole } from '../common/enums/account-role.enum';
 import { AccountStatus } from '../common/enums/account-status.enum';
@@ -230,7 +229,8 @@ describe('TraineeProfilesService (integration)', () => {
       expect(await traineeRow(fx, t.id)).toMatchObject({
         nickname: 'Nini',
         phone: '0999',
-        isActive: false,
+        // Only remove() and restore() change it; older pages may still send it.
+        isActive: true,
       });
 
       await svc(fx).update(t.id, {
@@ -301,7 +301,7 @@ describe('TraineeProfilesService (integration)', () => {
       for (const call of [
         () => svc(fx).getById(id),
         () => svc(fx).update(id, { name: 'X' }),
-        () => svc(fx).deactivate(id),
+        () => svc(fx).remove(id),
         () => svc(fx).overview(id),
         () => svc(fx).trainingInsights(id),
       ]) {
@@ -312,8 +312,8 @@ describe('TraineeProfilesService (integration)', () => {
     });
   });
 
-  describe('deactivate', () => {
-    it('TRN-06 deactivate keeps the row and blocks new attendance and subscriptions', async () => {
+  describe('remove', () => {
+    it('TRN-06 remove keeps the row and blocks new attendance and subscriptions', async () => {
       const fx = fixtures();
       const [t, trainer, loc] = await Promise.all([
         fx.trainee('Ana'),
@@ -323,7 +323,7 @@ describe('TraineeProfilesService (integration)', () => {
       const plan = await fx.punchPlan(5, 5000);
       await fx.attend(t.id, trainer.id, loc.id, '2025-12-01T10:00:00Z');
 
-      const result = await svc(fx).deactivate(t.id);
+      const result = await svc(fx).remove(t.id);
 
       expect(result).toMatchObject({ id: t.id, isActive: false });
       expect((await traineeRow(fx, t.id)).isActive).toBe(false);
@@ -331,35 +331,14 @@ describe('TraineeProfilesService (integration)', () => {
 
       await expectBadRequest(
         fx.attend(t.id, trainer.id, loc.id, '2025-12-02T10:00:00Z'),
-        'Trainee not found or inactive',
+        'Trainee not found or deleted',
       );
       await expectBadRequest(
         fx.buy(t.id, plan.id),
-        'Trainee not found or inactive',
+        'Trainee not found or deleted',
       );
       expect(await fx.attendanceRows()).toHaveLength(1);
       expect(await fx.subscriptionRows()).toHaveLength(0);
-    });
-
-    // CHARACTERIZATION: possibly unintended
-    it("TRN-06 the deactivated trainee's linked account can still log in with its profile claim", async () => {
-      const fx = fixtures();
-      const t = await fx.trainee('Ana');
-      const account = await insertAccount(fx, AccountRole.TRAINEE, {
-        traineeProfileId: t.id,
-      });
-      await svc(fx).update(t.id, { name: 'Ana', accountId: account.id });
-
-      await svc(fx).deactivate(t.id);
-
-      const auth = fx.moduleRef.get(AuthService);
-      const acc = await auth.validateUser(account.email!, PASSWORD);
-      const { accessToken } = await auth.login(acc);
-      expect(decodeVerifiedJwt(accessToken).payload).toMatchObject({
-        sub: account.id,
-        role: AccountRole.TRAINEE,
-        traineeProfileId: t.id,
-      });
     });
   });
 

@@ -73,7 +73,7 @@ describe('AuthService (integration)', () => {
       }
     });
 
-    it('AUTH-04 DISABLED account with the right password -> 401 naming the status', async () => {
+    it('AUTH-04 DISABLED account with the right password -> 401 saying so', async () => {
       const fx = fixtures();
       await insertAccount(fx, { status: AccountStatus.DISABLED });
 
@@ -82,7 +82,9 @@ describe('AuthService (integration)', () => {
       );
 
       expect(err).toBeInstanceOf(UnauthorizedException);
-      expect(err.message).toBe('Account is not active (DISABLED)');
+      expect(err.message).toBe(
+        'Your account is deactivated. Ask an admin to activate it.',
+      );
     });
 
     // CHARACTERIZATION: possibly unintended
@@ -95,7 +97,9 @@ describe('AuthService (integration)', () => {
       );
 
       expect(err).toBeInstanceOf(UnauthorizedException);
-      expect(err.message).toBe('Account is not active (DISABLED)');
+      expect(err.message).toBe(
+        'Your account is deactivated. Ask an admin to activate it.',
+      );
     });
 
     it('AUTH-05 account with no password hash -> 401 "Account has no password set"', async () => {

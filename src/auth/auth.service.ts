@@ -13,6 +13,10 @@ import { AccountRole } from '../common/enums/account-role.enum';
 import { AccountStatus } from '../common/enums/account-status.enum';
 import { GoogleIdTokenVerifier } from './google/google-id-token.verifier';
 import { googleSignInEmail } from './google/google-sign-in';
+import {
+  ACCOUNT_DISABLED,
+  ACCOUNT_DISABLED_MESSAGE,
+} from './guards/jwt-auth.guard';
 
 /** The 403 a login gets while the account waits for an admin to connect it to a profile. */
 export const NOT_LINKED_MESSAGE =
@@ -110,7 +114,11 @@ export class AuthService {
 
 function assertActive(acc: AccountEntity) {
   if (acc.status !== AccountStatus.ACTIVE) {
-    throw new UnauthorizedException(`Account is not active (${acc.status})`);
+    throw new UnauthorizedException({
+      statusCode: 401,
+      error: ACCOUNT_DISABLED,
+      message: ACCOUNT_DISABLED_MESSAGE,
+    });
   }
 }
 
