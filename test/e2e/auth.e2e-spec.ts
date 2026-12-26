@@ -138,7 +138,7 @@ describe('Auth (e2e)', () => {
       }
     });
 
-    it('AUTH-04 DISABLED account -> 401 "Account is not active (DISABLED)"', async () => {
+    it('AUTH-04 DISABLED account -> 401 ACCOUNT_DISABLED', async () => {
       await insertAccount({ status: AccountStatus.DISABLED });
 
       const res = await login({
@@ -146,7 +146,9 @@ describe('Auth (e2e)', () => {
         password: 'direct-pass-1',
       }).expect(401);
 
-      expect(messageOf(res.body)).toBe('Account is not active (DISABLED)');
+      expect(messageOf(res.body)).toBe(
+        'Your account is deactivated. Ask an admin to activate it.',
+      );
     });
 
     // CHARACTERIZATION: possibly unintended
@@ -158,7 +160,9 @@ describe('Auth (e2e)', () => {
         password: 'wrong-password',
       }).expect(401);
 
-      expect(messageOf(res.body)).toBe('Account is not active (DISABLED)');
+      expect(messageOf(res.body)).toBe(
+        'Your account is deactivated. Ask an admin to activate it.',
+      );
     });
 
     it('AUTH-05 account with no password hash -> 401 "Account has no password set"', async () => {
@@ -312,46 +316,60 @@ describe('Auth (e2e)', () => {
         .expect(200);
     });
 
-    // CHARACTERIZATION: possibly unintended
-    it('AUTH-09 a token stops working once its account is deactivated (its profile is taken off) or deleted', async () => {
+    it('AUTH-09 a token stops working at once when its account is deactivated, works again once activated, and not when the account is deleted', async () => {
       const c = ctx();
       const admin = await c.loginAsAdmin();
       const trainee = await c.trainee('Ivan');
       const token = await c.provisionAndLogin('trainee', trainee.id);
       const accountId = String(jwtPayload(token).sub);
+      const own = () =>
+        c
+          .http()
+          .get('/api/trainees/me/training-insights')
+          .set('Authorization', `Bearer ${token}`);
 
-      // Disable through the real route (soft delete).
-      await c
+      const deactivated = await c
         .http()
         .delete(`/api/accounts/${accountId}`)
         .set('Authorization', `Bearer ${admin}`)
         .expect(200);
-      const stored = await c.ds
-        .getRepository(AccountEntity)
-        .findOneByOrFail({ id: accountId });
-      expect(stored.status).toBe(AccountStatus.DISABLED);
-      expect(stored.traineeProfileId).toBeNull();
+      expect(deactivated.body).toMatchObject({
+        status: AccountStatus.DISABLED,
+        traineeProfileId: trainee.id,
+      });
+      expect((await own().expect(401)).body).toMatchObject({
+        error: 'ACCOUNT_DISABLED',
+      });
 
-      // The token names a profile the account no longer has (JwtAuthGuard, ACC-31).
-      for (const path of [
-        `/api/trainees/${trainee.id}/subscriptions`,
-        '/api/trainees/me/training-insights',
-      ]) {
-        const refused = await c
-          .http()
-          .get(path)
-          .set('Authorization', `Bearer ${token}`)
-          .expect(401);
-        expect(refused.body).toMatchObject({ error: 'ACCOUNT_CHANGED' });
-      }
-
-      // Nor does it work again once the account is gone.
-      await c.ds.getRepository(AccountEntity).delete({ id: accountId });
       await c
         .http()
-        .get(`/api/trainees/${trainee.id}/subscriptions`)
-        .set('Authorization', `Bearer ${token}`)
+        .patch(`/api/accounts/${accountId}`)
+        .set('Authorization', `Bearer ${admin}`)
+        .send({ status: AccountStatus.ACTIVE })
+        .expect(200);
+      await own().expect(200);
+
+      await c.ds.getRepository(AccountEntity).delete({ id: accountId });
+      expect((await own().expect(401)).body).toMatchObject({
+        error: 'ACCOUNT_CHANGED',
+      });
+    });
+
+    it("AUTH-09 a deactivated admin's token stops working too", async () => {
+      const c = ctx();
+      const admin = await c.loginAsAdmin();
+      await c.ds
+        .getRepository(AccountEntity)
+        .update(
+          { id: String(jwtPayload(admin).sub) },
+          { status: AccountStatus.DISABLED },
+        );
+      const refused = await c
+        .http()
+        .get('/api/trainees')
+        .set('Authorization', `Bearer ${admin}`)
         .expect(401);
+      expect(refused.body).toMatchObject({ error: 'ACCOUNT_DISABLED' });
     });
   });
 });

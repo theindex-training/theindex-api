@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -77,43 +78,46 @@ export class AccountsService {
     }
 
     if (dto.status !== undefined) {
+      if (dto.status !== acc.status && dto.status === AccountStatus.ACTIVE) {
+        await this.assertProfileKept(acc);
+      }
       acc.status = dto.status;
+      // Staff decided it now, even when a deleted profile had already blocked the account:
+      // restoring the profile won't undo a deactivation of theirs.
+      acc.blockedWithProfile = false;
     }
 
     return this.repo.save(acc);
   }
 
-  async delete(accountId: string) {
-    return this.dataSource.transaction(async (manager) => {
-      const accountRepo = manager.getRepository(AccountEntity);
-      const trainerRepo = manager.getRepository(TrainerProfileEntity);
-      const traineeRepo = manager.getRepository(TraineeProfileEntity);
+  /**
+   * Deactivates the account: nobody can sign in with it, and whoever is signed in is out at once
+   * (`JwtAuthGuard`). It stays connected to its profile, so activating it undoes this;
+   * disconnecting is `AccountAdminService.unlink`.
+   */
+  async deactivate(accountId: string) {
+    return this.update(accountId, { status: AccountStatus.DISABLED });
+  }
 
-      const acc = await accountRepo.findOne({ where: { id: accountId } });
-      if (!acc) throw new NotFoundException('Account not found');
-
-      if (acc.trainerProfileId) {
-        await trainerRepo.update(
-          { id: acc.trainerProfileId },
-          { accountId: null },
-        );
-      }
-
-      if (acc.traineeProfileId) {
-        await traineeRepo.update(
-          { id: acc.traineeProfileId },
-          { accountId: null },
-        );
-      }
-
-      acc.status = AccountStatus.DISABLED;
-      acc.trainerProfileId = null;
-      acc.traineeProfileId = null;
-      acc.linkedAt = null;
-      acc.profileBeforeLink = null;
-
-      return accountRepo.save(acc);
-    });
+  /** A deleted profile's account stays blocked: restoring the profile lets the person in. */
+  private async assertProfileKept(acc: AccountEntity) {
+    const m = this.repo.manager;
+    const deleted =
+      (acc.traineeProfileId !== null &&
+        (await m.existsBy(TraineeProfileEntity, {
+          id: acc.traineeProfileId,
+          isActive: false,
+        }))) ||
+      (acc.trainerProfileId !== null &&
+        (await m.existsBy(TrainerProfileEntity, {
+          id: acc.trainerProfileId,
+          isActive: false,
+        })));
+    if (deleted && acc.role !== AccountRole.ADMIN) {
+      throw new ConflictException(
+        'The profile of this account is deleted. Restore the profile and the account works again.',
+      );
+    }
   }
 
   sanitize(acc: AccountEntity) {
@@ -244,7 +248,7 @@ export class AccountsService {
           where: { id: profileId, isActive: true },
         });
         if (!trainer)
-          throw new NotFoundException('Trainer profile not found or inactive');
+          throw new NotFoundException('Trainer profile not found or deleted');
         if (trainer.accountId)
           throw new BadRequestException('Trainer already has an account');
 
@@ -280,7 +284,7 @@ export class AccountsService {
           where: { id: profileId, isActive: true },
         });
         if (!trainee)
-          throw new NotFoundException('Trainee profile not found or inactive');
+          throw new NotFoundException('Trainee profile not found or deleted');
         if (trainee.accountId)
           throw new BadRequestException('Trainee already has an account');
 

@@ -81,7 +81,7 @@ describe('Trainer profiles (e2e)', () => {
     );
 
     it.each(['TRAINER', 'TRAINEE'] as const)(
-      'TRP-04 %s -> 403 on create, update and delete; nothing changes',
+      'TRP-04 %s -> 403 on create, update, delete and restore; nothing changes',
       async (role) => {
         const c = ctx();
         const trainer = await c.trainer('Velcho');
@@ -99,6 +99,11 @@ describe('Trainer profiles (e2e)', () => {
             .set(auth)
             .send({ name: 'Renamed' }),
           await c.http().delete(`/api/trainers/${trainer.id}`).set(auth),
+          await c.http().post(`/api/trainers/${trainer.id}/restore`).set(auth),
+          await c
+            .http()
+            .get(`/api/trainers/${trainer.id}/assignments`)
+            .set(auth),
         ];
 
         for (const res of responses) {
@@ -115,7 +120,7 @@ describe('Trainer profiles (e2e)', () => {
       },
     );
 
-    it('TRP-04 ADMIN can create, update and deactivate trainers', async () => {
+    it('TRP-04 ADMIN can create, update, delete and restore trainers', async () => {
       const c = ctx();
       const auth = { Authorization: `Bearer ${await c.loginAsAdmin()}` };
 
@@ -137,6 +142,11 @@ describe('Trainer profiles (e2e)', () => {
       expect(await trainerRepo().findOneByOrFail({ id })).toMatchObject({
         name: 'Krasimir',
         isActive: false,
+      });
+
+      await c.http().post(`/api/trainers/${id}/restore`).set(auth).expect(200);
+      expect(await trainerRepo().findOneByOrFail({ id })).toMatchObject({
+        isActive: true,
       });
     });
 

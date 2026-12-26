@@ -338,6 +338,25 @@ describe('PushService (integration)', () => {
     expect(services.requests).toEqual([]);
   });
 
+  it('PUSH-07: a deactivated account gets nothing until it is activated again', async () => {
+    const fx = fixtures();
+    const ana = await traineeAccount(fx);
+    await subscribe(fx, ana.id, new FakeDevice());
+    await notify(fx, ana.id, NotificationType.FRIEND_REQUEST, friendRequest);
+    const accounts = fx.ds.getRepository(AccountEntity);
+    await accounts.update(ana.id, { status: AccountStatus.DISABLED });
+
+    expect(await push(fx).sendDue(NOON)).toEqual({
+      sent: 0,
+      skipped: 0,
+      waiting: 0,
+    });
+    expect(services.requests).toEqual([]);
+
+    await accounts.update(ana.id, { status: AccountStatus.ACTIVE });
+    expect((await push(fx).sendDue(NOON)).sent).toBe(1);
+  });
+
   it('PUSH-08: quiet hours hold a notification until they end (Sofia time)', async () => {
     const fx = fixtures();
     const ana = await traineeAccount(fx);

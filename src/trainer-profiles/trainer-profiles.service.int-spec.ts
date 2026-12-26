@@ -81,7 +81,7 @@ describe('TrainerProfilesService (integration)', () => {
       expect(await trainerRow(fx, trainer.id)).toMatchObject(expected);
     });
 
-    it('TRP-01 nickname omitted -> null; explicit isActive: false is stored', async () => {
+    it('TRP-01 nickname omitted -> null; isActive (from older pages) is ignored', async () => {
       const fx = fixtures();
 
       const trainer = await svc(fx).create({ name: 'Ivo', isActive: false });
@@ -89,7 +89,7 @@ describe('TrainerProfilesService (integration)', () => {
       expect(await trainerRow(fx, trainer.id)).toMatchObject({
         name: 'Ivo',
         nickname: null,
-        isActive: false,
+        isActive: true,
       });
     });
 
@@ -180,7 +180,8 @@ describe('TrainerProfilesService (integration)', () => {
       });
       expect(await trainerRow(fx, t.id)).toMatchObject({
         nickname: 'Vel',
-        isActive: false,
+        // Only remove() and restore() change it; older pages may still send it.
+        isActive: true,
       });
 
       const returned = await svc(fx).update(t.id, {
@@ -191,7 +192,7 @@ describe('TrainerProfilesService (integration)', () => {
       expect(await trainerRow(fx, t.id)).toMatchObject({
         name: 'Velcho P.',
         nickname: null,
-        isActive: false,
+        isActive: true,
       });
     });
 
@@ -233,12 +234,11 @@ describe('TrainerProfilesService (integration)', () => {
       const t = await fx.trainer('Ana', { accountId: acc.id });
 
       const returned = await svc(fx).update(t.id, {
-        name: 'Ana',
-        isActive: false,
+        name: 'Ana P',
       });
 
       // The PATCH response body is the returned entity.
-      expect(returned).toMatchObject({ accountId: acc.id, isActive: false });
+      expect(returned).toMatchObject({ accountId: acc.id, name: 'Ana P' });
       expect((await trainerRow(fx, t.id)).accountId).toBe(acc.id);
     });
 
@@ -283,13 +283,13 @@ describe('TrainerProfilesService (integration)', () => {
     });
   });
 
-  describe('deactivate', () => {
+  describe('remove', () => {
     it('TRP-03 sets isActive false and keeps the row and its account link', async () => {
       const fx = fixtures();
       const acc = await insertAccount(fx, AccountRole.TRAINER);
       const t = await fx.trainer('Ana', { nickname: 'A', accountId: acc.id });
 
-      const returned = await svc(fx).deactivate(t.id);
+      const returned = await svc(fx).remove(t.id);
 
       expect(returned.isActive).toBe(false);
       expect(await trainerRow(fx, t.id)).toMatchObject({
@@ -300,17 +300,17 @@ describe('TrainerProfilesService (integration)', () => {
       });
     });
 
-    it('TRP-03 a deactivated trainer cannot record attendance (400) and cannot be provisioned (404)', async () => {
+    it('TRP-03 a deleted trainer cannot record attendance (400) and cannot be provisioned (404)', async () => {
       const fx = fixtures();
       const t = await fx.trainer('Ana');
       const trainee = await fx.trainee('Tom');
       const loc = await fx.location();
 
-      await svc(fx).deactivate(t.id);
+      await svc(fx).remove(t.id);
 
       await expectBadRequest(
         fx.attend(trainee.id, t.id, loc.id, '2025-12-10T09:00:00Z'),
-        'Trainer not found or inactive',
+        'Trainer not found or deleted',
       );
       expect(await fx.attendanceRows()).toHaveLength(0);
 
@@ -322,13 +322,13 @@ describe('TrainerProfilesService (integration)', () => {
           password: PASSWORD,
           confirmPassword: PASSWORD,
         }),
-        'Trainer profile not found or inactive',
+        'Trainer profile not found or deleted',
       );
       expect(await fx.ds.getRepository(AccountEntity).count()).toBe(0);
       expect((await trainerRow(fx, t.id)).accountId).toBeNull();
     });
 
-    it('TRP-03 attendance recorded before deactivation is unchanged', async () => {
+    it('TRP-03 attendance recorded before the deletion is unchanged', async () => {
       const fx = fixtures();
       const t = await fx.trainer('Ana');
       const trainee = await fx.trainee('Tom');
@@ -340,7 +340,7 @@ describe('TrainerProfilesService (integration)', () => {
         '2025-12-10T09:00:00Z',
       );
 
-      await svc(fx).deactivate(t.id);
+      await svc(fx).remove(t.id);
 
       expect(await fx.att(attendance.id)).toMatchObject({
         trainerId: t.id,
@@ -348,48 +348,15 @@ describe('TrainerProfilesService (integration)', () => {
       });
     });
 
-    // CHARACTERIZATION: possibly unintended
-    it("TRP-03 the deactivated trainer's account can still log in with its TRAINER role and profile claim", async () => {
-      const fx = fixtures();
-      const t = await fx.trainer('Ana');
-      const account = await fx.moduleRef
-        .get(AccountsService)
-        .provisionForProfile('trainer', t.id, {
-          email: 'ana@example.com',
-          role: AccountRole.TRAINER,
-          status: AccountStatus.ACTIVE,
-          password: PASSWORD,
-          confirmPassword: PASSWORD,
-        });
-
-      await svc(fx).deactivate(t.id);
-
-      expect((await accountRow(fx, account.id)).status).toBe(
-        AccountStatus.ACTIVE,
-      );
-      const auth = fx.moduleRef.get(AuthService);
-      const { accessToken } = await auth.login(
-        await auth.validateUser('ana@example.com', PASSWORD),
-      );
-      expect(decodeVerifiedJwt(accessToken).payload).toMatchObject({
-        sub: account.id,
-        role: AccountRole.TRAINER,
-        trainerProfileId: t.id,
-      });
-    });
-
-    it('TRP-03 deactivating twice is a no-op; unknown id -> 404', async () => {
+    it('TRP-03 deleting twice is a no-op; unknown id -> 404', async () => {
       const fx = fixtures();
       const t = await fx.trainer('Ana');
 
-      await svc(fx).deactivate(t.id);
-      await svc(fx).deactivate(t.id);
+      await svc(fx).remove(t.id);
+      await svc(fx).remove(t.id);
       expect((await trainerRow(fx, t.id)).isActive).toBe(false);
 
-      await expectNotFound(
-        svc(fx).deactivate(randomUUID()),
-        'Trainer not found',
-      );
+      await expectNotFound(svc(fx).remove(randomUUID()), 'Trainer not found');
     });
   });
 

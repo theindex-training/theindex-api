@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -47,9 +48,24 @@ export class TrainerProfilesController {
     return this.trainersService.update(id, dto);
   }
 
+  /** The upcoming trainings and template slots that keep the trainer from being deleted. */
+  @Get(':id/assignments')
+  @Roles(AccountRole.ADMIN)
+  assignments(@Param('id') id: string) {
+    return this.trainersService.assignments(id);
+  }
+
+  /** A soft delete: the trainer is hidden, and everything recorded for them stays. */
   @Delete(':id')
   @Roles(AccountRole.ADMIN)
   remove(@Param('id') id: string) {
-    return this.trainersService.deactivate(id);
+    return this.trainersService.remove(id);
+  }
+
+  @Post(':id/restore')
+  @HttpCode(200)
+  @Roles(AccountRole.ADMIN)
+  restore(@Param('id') id: string) {
+    return this.trainersService.restore(id);
   }
 }

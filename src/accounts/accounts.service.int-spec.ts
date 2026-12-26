@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
   UnauthorizedException,
@@ -281,18 +282,10 @@ describe('AccountsService (integration)', () => {
       const inactiveTrainee = await fx.trainee('Gone', { isActive: false });
 
       const cases = [
-        ['trainer', randomUUID(), 'Trainer profile not found or inactive'],
-        [
-          'trainer',
-          inactiveTrainer.id,
-          'Trainer profile not found or inactive',
-        ],
-        ['trainee', randomUUID(), 'Trainee profile not found or inactive'],
-        [
-          'trainee',
-          inactiveTrainee.id,
-          'Trainee profile not found or inactive',
-        ],
+        ['trainer', randomUUID(), 'Trainer profile not found or deleted'],
+        ['trainer', inactiveTrainer.id, 'Trainer profile not found or deleted'],
+        ['trainee', randomUUID(), 'Trainee profile not found or deleted'],
+        ['trainee', inactiveTrainee.id, 'Trainee profile not found or deleted'],
       ] as const;
 
       for (const [type, id, message] of cases) {
@@ -474,81 +467,77 @@ describe('AccountsService (integration)', () => {
   });
 
   // ---------------------------------------------------------------------
-  describe('delete', () => {
-    it('ACC-07 is a soft disable that unlinks both sides and keeps the row and email', async () => {
+  describe('deactivate', () => {
+    it('ACC-07 blocks sign-in and keeps the account connected; activating it undoes that', async () => {
       const fx = fixtures();
-      const { trainee, acc: traineeAcc } = await provisionTrainee(fx);
-      const { trainer, acc: trainerAcc } = await provisionTrainer(fx);
+      const { trainee, acc } = await provisionTrainee(fx);
 
-      const returned = await svc(fx).delete(traineeAcc.id);
-      expect(returned).toMatchObject({
-        id: traineeAcc.id,
-        email: 'trainee@example.com',
-        status: AccountStatus.DISABLED,
-        trainerProfileId: null,
-        traineeProfileId: null,
-      });
-      expect(await accountRow(fx, traineeAcc.id)).toMatchObject({
+      const returned = await svc(fx).deactivate(acc.id);
+
+      const kept = {
         email: 'trainee@example.com',
         role: AccountRole.TRAINEE,
+        traineeProfileId: trainee.id,
+      };
+      expect(returned).toMatchObject({
+        ...kept,
         status: AccountStatus.DISABLED,
-        traineeProfileId: null,
       });
-      expect((await traineeRow(fx, trainee.id)).accountId).toBeNull();
-
-      await svc(fx).delete(trainerAcc.id);
-      expect(await accountRow(fx, trainerAcc.id)).toMatchObject({
+      expect(await accountRow(fx, acc.id)).toMatchObject({
+        ...kept,
         status: AccountStatus.DISABLED,
-        trainerProfileId: null,
       });
-      expect((await trainerRow(fx, trainer.id)).accountId).toBeNull();
-      expect(await accountRepo(fx).count()).toBe(2);
-
-      // the disabled account can no longer log in
+      expect((await traineeRow(fx, trainee.id)).accountId).toBe(acc.id);
       const err = await rejectionOf(
         auth(fx).validateUser('trainee@example.com', PASSWORD),
       );
       expect(err).toBeInstanceOf(UnauthorizedException);
-      expect(err.message).toBe('Account is not active (DISABLED)');
+      expect(err.message).toBe(
+        'Your account is deactivated. Ask an admin to activate it.',
+      );
+
+      await svc(fx).update(acc.id, { status: AccountStatus.ACTIVE });
+      expect(
+        await auth(fx).validateUser('trainee@example.com', PASSWORD),
+      ).toMatchObject({ id: acc.id, ...kept });
     });
 
     it('ACC-07 unknown id -> 404', async () => {
       const fx = fixtures();
-      const err = await rejectionOf(svc(fx).delete(randomUUID()));
+      const err = await rejectionOf(svc(fx).deactivate(randomUUID()));
       expect(err).toBeInstanceOf(NotFoundException);
       expect(err.message).toBe('Account not found');
     });
 
-    // CHARACTERIZATION: possibly unintended
-    it('ACC-07 a deleted account keeps its email, so the email can never be provisioned again', async () => {
+    it("ACC-32 a deleted profile's account can't be activated; everything else about it can change", async () => {
       const fx = fixtures();
-      const { trainee, acc } = await provisionTrainee(fx);
-      await svc(fx).delete(acc.id);
-
-      // the profile is free again, but the email is not
-      const err = await rejectionOf(
-        svc(fx).provisionForProfile(
-          'trainee',
-          trainee.id,
-          provisionDto({
-            email: 'trainee@example.com',
-            role: AccountRole.TRAINEE,
-          }),
+      for (const [profile, acc, repo] of [
+        await provisionTrainee(fx).then(
+          (p) => [p.trainee, p.acc, TraineeProfileEntity] as const,
         ),
-      );
-      expect(err).toBeInstanceOf(BadRequestException);
-      expect(err.message).toBe('Email is already used by another account');
+        await provisionTrainer(fx).then(
+          (p) => [p.trainer, p.acc, TrainerProfileEntity] as const,
+        ),
+      ]) {
+        await svc(fx).deactivate(acc.id);
+        await fx.ds
+          .getRepository<{ id: string; isActive: boolean }>(repo)
+          .update({ id: profile.id }, { isActive: false });
 
-      // a different email works for the same profile
-      const again = await svc(fx).provisionForProfile(
-        'trainee',
-        trainee.id,
-        provisionDto({
-          email: 'trainee2@example.com',
-          role: AccountRole.TRAINEE,
-        }),
-      );
-      expect((await traineeRow(fx, trainee.id)).accountId).toBe(again.id);
+        const err = await rejectionOf(
+          svc(fx).update(acc.id, { status: AccountStatus.ACTIVE }),
+        );
+        expect(err).toBeInstanceOf(ConflictException);
+        expect(err.message).toBe(
+          'The profile of this account is deleted. Restore the profile and the account works again.',
+        );
+        const email = `new-${acc.id}@example.com`;
+        await svc(fx).update(acc.id, { email });
+        expect(await accountRow(fx, acc.id)).toMatchObject({
+          email,
+          status: AccountStatus.DISABLED,
+        });
+      }
     });
   });
 

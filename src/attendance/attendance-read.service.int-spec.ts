@@ -851,7 +851,7 @@ describe('AttendanceService read path (integration)', () => {
     });
 
     // CHARACTERIZATION: possibly unintended
-    it('ATR-20 includes deactivated trainees and counts a not-yet-started TIME pass as active', async () => {
+    it('ATR-20 leaves out deleted trainees and counts a not-yet-started TIME pass as active', async () => {
       const fx = fixtures();
       await fx.trainee('Gone', { isActive: false });
       const future = await fx.trainee('Future');
@@ -869,7 +869,7 @@ describe('AttendanceService read path (integration)', () => {
         skipDays: 7,
       });
 
-      expect(res.map((r) => r.name)).toEqual(['Future', 'Gone']);
+      expect(res.map((r) => r.name)).toEqual(['Future']);
       expect(res[0].activeSubscription).toEqual({
         planName: 'Month',
         type: PlanType.TIME,
@@ -972,7 +972,7 @@ describe('AttendanceService read path (integration)', () => {
     });
 
     // CHARACTERIZATION: possibly unintended
-    it('ATR-21 lastActiveSubscription is the newest sub of any status; deactivated trainees are listed', async () => {
+    it('ATR-21 lastActiveSubscription is the newest sub of any status; deleted trainees are left out', async () => {
       const fx = fixtures();
       const t = await fx.trainee('Ana');
       await fx.trainee('Gone', { isActive: false });
@@ -1001,7 +1001,7 @@ describe('AttendanceService read path (integration)', () => {
 
       const res = await fx.attendance.listTraineesWithoutActiveSubscription();
 
-      expect(res.map((r) => r.name)).toEqual(['Ana', 'Gone']);
+      expect(res.map((r) => r.name)).toEqual(['Ana']);
       expect(res[0].lastActiveSubscription).toMatchObject({
         planName: 'Three',
         startDate: '2025-11-20T00:00:00.000Z',

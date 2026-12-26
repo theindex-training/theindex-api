@@ -39,11 +39,8 @@ export class UpdateTrainerDto {
   @IsUUID()
   accountId?: string | null; // allow unlink by sending null (handled in service)
 
-  @ApiPropertyOptional({
-    example: true,
-    description: 'Whether the trainer is active',
-    default: true,
-  })
+  /** Accepted for pages opened before profiles lost their status, and ignored. */
+  @ApiPropertyOptional({ deprecated: true, description: 'Ignored' })
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;

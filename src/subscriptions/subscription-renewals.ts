@@ -3,7 +3,13 @@ import { PlanType } from '../common/enums/plan-type.enum';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum';
 import { timePassLastInstant } from './time-pass-end';
 
-/** An active trainee, as the renewals overview needs it. */
+/**
+ * Someone with nothing left who hasn't trained for this many days has stopped, and is left out
+ * until they train or buy again: nobody marks who stopped, so the page would only grow.
+ */
+export const STOPPED_AFTER_DAYS = 90;
+
+/** A trainee (not deleted), as the renewals overview needs it. */
 export type RenewalTrainee = {
   id: string;
   name: string;
@@ -83,6 +89,13 @@ function byLatest(a: RenewalSubscription, b: RenewalSubscription): number {
   );
 }
 
+function hasStopped(lastTrainedAt: Date | null, now: Date): boolean {
+  return (
+    !lastTrainedAt ||
+    gymLocalDaysBetween(lastTrainedAt, now) > STOPPED_AFTER_DAYS
+  );
+}
+
 const byName = (a: RenewalRow, b: RenewalRow) =>
   a.name.localeCompare(b.name, 'bg') || a.traineeId.localeCompare(b.traineeId);
 
@@ -94,8 +107,9 @@ function latestEnd(subs: RenewalSubscription[]): Date | null {
 }
 
 /**
- * Builds the renewals overview: every active trainee with at least one
- * (non-cancelled) subscription, in exactly one tab.
+ * Builds the renewals overview: every trainee with at least one
+ * (non-cancelled) subscription, in exactly one tab, but not those who stopped
+ * (nothing active and no training in the last `STOPPED_AFTER_DAYS` days).
  *
  * The tab is the type of the trainee's latest active subscription; with none
  * active, the type of their latest subscription. Days are Europe/Sofia
@@ -129,6 +143,9 @@ export function buildSubscriptionRenewals(
     const ofType = subs.filter((s) => s.type === type);
     const activeOfType = active.filter((s) => s.type === type);
     const stats = attendance.get(trainee.id);
+    if (!active.length && hasStopped(stats?.lastTrainedAt ?? null, now)) {
+      continue;
+    }
 
     const row: RenewalRow = {
       traineeId: trainee.id,

@@ -224,12 +224,15 @@ const MATRIX: Row[] = [
   r('POST /trainers', ALLOW, GUARD, GUARD),
   r('PATCH /trainers/:id', ALLOW, GUARD, GUARD),
   r('DELETE /trainers/:id', ALLOW, GUARD, GUARD),
+  r('POST /trainers/:id/restore', ALLOW, GUARD, GUARD),
+  r('GET /trainers/:id/assignments', ALLOW, GUARD, GUARD),
 
   r('GET /trainees', ALLOW, ALLOW, GUARD),
   r('POST /trainees', ALLOW, ALLOW, GUARD),
   r('GET /trainees/:id', ALLOW, ALLOW, GUARD),
   r('PATCH /trainees/:id', ALLOW, ALLOW, GUARD),
-  r('DELETE /trainees/:id', ALLOW, ALLOW, GUARD),
+  r('DELETE /trainees/:id', ALLOW, GUARD, GUARD),
+  r('POST /trainees/:id/restore', ALLOW, GUARD, GUARD),
   r('GET /trainees/:id/overview', ALLOW, ALLOW, GUARD),
   // Handler roles override the class roles: TRAINEE only (TRN-09).
   r('GET /trainees/me/training-insights', GUARD, GUARD, ALLOW),
