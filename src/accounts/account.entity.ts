@@ -42,6 +42,13 @@ export class AccountEntity {
   @Column({ type: 'enum', enum: AccountStatus, default: AccountStatus.ACTIVE })
   status!: AccountStatus;
 
+  /**
+   * Deleting its profile is what blocked the account (`status` DISABLED), so restoring the profile
+   * lets the person in again (`profile-block.ts`). False once staff change the status themselves.
+   */
+  @Column({ type: 'boolean', default: false })
+  blockedWithProfile!: boolean;
+
   @Column({ type: 'boolean', default: false })
   hasUpdatedInitialPassword!: boolean;
 

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Between, In, Repository } from 'typeorm';
+import { Between, EntityManager, In, Repository } from 'typeorm';
 import { GymLocationEntity } from '../gym-locations/gym-location.entity';
 import { TraineeProfileEntity } from '../trainee-profiles/trainee-profile.entity';
 import {
@@ -250,9 +250,9 @@ export class BookingsService {
   }
 
   async book(traineeId: string, slotId: string) {
-    await this.checkTrainee(traineeId);
     try {
       await this.bookingRepo.manager.transaction(async (m) => {
+        await this.checkTrainee(m, traineeId);
         // Shares the slot's lock with staff changes (SchedulesService), so a training can't be
         // removed or moved to another time while it is being booked.
         await lockSlot(m, slotId, 'pessimistic_read').catch(
@@ -308,16 +308,15 @@ export class BookingsService {
     return (await this.present(traineeId, [slot]))[0];
   }
 
-  private async checkTrainee(traineeId: string) {
-    const trainee = await this.bookingRepo.manager.findOne(
-      TraineeProfileEntity,
-      { where: { id: traineeId } },
-    );
+  /** Locked, so a trainee being deleted meanwhile keeps no booking. */
+  private async checkTrainee(m: EntityManager, traineeId: string) {
+    const trainee = await m.findOne(TraineeProfileEntity, {
+      where: { id: traineeId },
+      lock: { mode: 'pessimistic_read' },
+    });
     if (!trainee) throw new NotFoundException('Trainee not found');
     if (!trainee.isActive) {
-      throw new BadRequestException(
-        'An inactive trainee cannot book trainings',
-      );
+      throw new BadRequestException('A deleted trainee cannot book trainings');
     }
   }
 

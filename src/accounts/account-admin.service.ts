@@ -11,6 +11,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
 import { EntityManager, In, Repository } from 'typeorm';
 import { AccountRole } from '../common/enums/account-role.enum';
+import { AccountStatus } from '../common/enums/account-status.enum';
 import { violatedUniqueIndex } from '../common/utils/db-errors';
 import { containsPattern } from '../common/utils/like.util';
 import { GymLocationEntity } from '../gym-locations/gym-location.entity';
@@ -308,6 +309,11 @@ export class AccountAdminService {
     acc.role = type === 'trainee' ? AccountRole.TRAINEE : AccountRole.TRAINER;
     acc.traineeProfileId = type === 'trainee' ? profile.id : null;
     acc.trainerProfileId = type === 'trainer' ? profile.id : null;
+    if (acc.blockedWithProfile) {
+      // Only its deleted profile kept it blocked, and it now has another one.
+      acc.status = AccountStatus.ACTIVE;
+      acc.blockedWithProfile = false;
+    }
     acc.linkedAt = new Date();
     acc.profileBeforeLink = {
       profileType: type,
@@ -344,7 +350,7 @@ export class AccountAdminService {
     const name = type === 'trainee' ? 'Trainee' : 'Trainer';
     if (!found) throw new NotFoundException(`${name} not found`);
     if (!found.isActive) {
-      throw new BadRequestException(`${name} profile is inactive`);
+      throw new BadRequestException(`${name} profile is deleted`);
     }
     if (found.accountId) {
       throw new ConflictException(`This ${type} already has an account`);

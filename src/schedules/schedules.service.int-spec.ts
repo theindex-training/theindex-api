@@ -184,7 +184,7 @@ describe('SchedulesService (integration)', () => {
         );
 
       expect((await attempt(UNKNOWN_ID)).message).toBe('Unknown trainer');
-      expect((await attempt(retired.id)).message).toBe('Trainer is inactive');
+      expect((await attempt(retired.id)).message).toBe('Trainer is deleted');
       expect(await times(fx).count()).toBe(2);
     });
 

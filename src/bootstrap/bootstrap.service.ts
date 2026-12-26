@@ -4,6 +4,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { Repository } from 'typeorm';
 import { AccountEntity } from '../accounts/account.entity';
+import { blockAccountsOfDeletedProfiles } from '../accounts/profile-block';
 import { AccountRole } from '../common/enums/account-role.enum';
 import { AccountStatus } from '../common/enums/account-status.enum';
 
@@ -18,6 +19,8 @@ export class BootstrapService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
+    await this.blockDeletedProfiles();
+
     const email = this.config.get<string>('SEED_ADMIN_EMAIL');
     const password = this.config.get<string>('SEED_ADMIN_PASSWORD');
 
@@ -50,5 +53,16 @@ export class BootstrapService implements OnModuleInit {
     await this.accounts.save(created);
 
     this.log.log(`✅ Admin account created: ${email}`);
+  }
+
+  /**
+   * Profiles that were "deactivated" before profiles had only delete and restore count as deleted,
+   * but their accounts could still sign in. After the first start there is nothing left to block.
+   */
+  private async blockDeletedProfiles() {
+    const blocked = await blockAccountsOfDeletedProfiles(this.accounts.manager);
+    if (blocked) {
+      this.log.log(`Blocked ${blocked} account(s) of deleted profiles.`);
+    }
   }
 }

@@ -8,13 +8,7 @@ Ordered by impact (money and data integrity first).
 - Test: `test/e2e/accounts.e2e-spec.ts` > `ACC-15 TRAINER resets the ADMIN password without the current one and logs in as ADMIN`; `ACC-15 TRAINER can PATCH (email/password/status) and DELETE an ADMIN account, and provision accounts`; also pinned row by row in `test/e2e/role-matrix.e2e-spec.ts` (AUTH-11)
 - Current behavior: `AccountsController` allows `ADMIN` and `TRAINER` on every route and never looks at the target account's role. A TRAINER can `POST /api/accounts/<adminId>/change-password` with only `newPassword`/`confirmPassword` (+ a `phone`, because the seeded admin hasn't changed the initial password); no current password is needed because it isn't a self change. The TRAINER can then log in as ADMIN with the new password, and the real admin is locked out. The same TRAINER can `PATCH` the admin's email, password and status, `DELETE` (disable) the admin, re-enable it, and provision new TRAINER/TRAINEE accounts.
 - Why it looks unintended: every money route that matters (cash register, settlement generate/finalize/delete, trainer CRUD) is ADMIN-only, so TRAINER is clearly meant to be the less trusted role. This path turns any trainer account into a full admin.
-- Impact / who would notice: the owner. A trainer (or anyone with a trainer's password) can take over the admin account, move cash, delete settlements and lock the owner out. Combined with the next entry, revoking access afterwards doesn't end an open session. Open question Q5.
-
-## auth: a JWT stays valid after its account is disabled by status only
-- Test: `test/e2e/auth.e2e-spec.ts` > `AUTH-09 a token stops working once its account is deactivated (its profile is taken off) or deleted`
-- Current behavior: `JwtAuthGuard` compares a trainee's or trainer's token with the account's role and profiles in the database, so a token stops working (401 `ACCOUNT_CHANGED`) once the account is deactivated (`DELETE /api/accounts/:id` takes its profile off), disconnected, connected to another profile or deleted (ACC-31). It doesn't check its `status`: after `PATCH /api/accounts/:id { status: 'DISABLED' }`, the token keeps working until it expires. ADMIN tokens aren't compared at all, a deleted admin's included.
-- Why it looks unintended: disabling an account by its status is expected to revoke access; it only blocks new logins.
-- Impact / who would notice: an admin who disables an account through the API's `PATCH` (no page does).
+- Impact / who would notice: the owner. A trainer (or anyone with a trainer's password) can take over the admin account, move cash, delete settlements and lock the owner out. Since Dec 2026 a deactivated account's open session ends at once (AUTH-09), an admin's too, so a trainer who deactivates the admin signs the owner out immediately. Open question Q5.
 
 ## attendance: concurrent creates on the same PUNCH subscription can deadlock (500)
 - Test: `src/attendance/attendance.service.int-spec.ts` > `ATT-09 parallel creates on a 1-credit sub: exactly one PAID, credits never < 0, the loser is UNPAID or fails with a deadlock`
@@ -36,15 +30,9 @@ Ordered by impact (money and data integrity first).
 
 ## auth: login reveals that an account exists and is disabled, even with a wrong password
 - Test: `src/auth/auth.service.int-spec.ts` > `AUTH-04 status is checked before the password, so a wrong password reveals a disabled account`; `test/e2e/auth.e2e-spec.ts` > `AUTH-04 a wrong password on a DISABLED account also reveals the status`
-- Current behavior: `validateUser` checks `status !== ACTIVE` before comparing the password. Any password for a DISABLED account returns 401 `Account is not active (DISABLED)`; an unknown email returns `Invalid credentials`.
+- Current behavior: `validateUser` checks `status !== ACTIVE` before comparing the password. Any password for a DISABLED account returns 401 `ACCOUNT_DISABLED` (`Your account is deactivated…`); an unknown email returns `Invalid credentials`.
 - Why it looks unintended: unknown email and wrong password deliberately share one message (AUTH-03), which suggests enumeration was meant to be avoided. The status branch undoes that for disabled accounts.
-- Impact / who would notice: low. Someone guessing emails can tell which ones belong to disabled (e.g. deleted, see next entry) accounts.
-
-## accounts: a deleted account's email can never be used again
-- Test: `src/accounts/accounts.service.int-spec.ts` > `ACC-07 a deleted account keeps its email, so the email can never be provisioned again`
-- Current behavior: `DELETE /accounts/:id` only sets `status = DISABLED` and unlinks the profiles; the row and its email stay. Provisioning a new account with that email (even for the same, now unlinked profile) returns 400 `Email is already used by another account`. The only way back is `PATCH /accounts/:id { status: 'ACTIVE' }` on the old row, which then has no profile links.
-- Why it looks unintended: from the UI, "delete account, then re-create it" is the obvious way to fix a wrongly provisioned account, and it fails with a message that points at a different account.
-- Impact / who would notice: staff re-provisioning a trainee or trainer who uses the same email; they need a different email or a manual DB fix.
+- Impact / who would notice: low. Someone guessing emails can tell which ones belong to deactivated accounts.
 
 ## accounts: provisioning after a profile-side unlink fails with a misleading "email" error
 - Test: `src/accounts/accounts.service.int-spec.ts` > `ACC-04 profile unlinked on the profile side only -> 400 with a misleading "email" message`
@@ -112,14 +100,14 @@ Ordered by impact (money and data integrity first).
 - Why it looks unintended: the filter and the grouping use different timezones, so the response can contain days that weren't asked for and miss early-morning rows of the first day.
 - Impact / who would notice: the calendar view (per-day counts / "has unpaid" badges) around midnight and month boundaries. Not an issue if production sets `TZ=Europe/Sofia` (Q1). The Sofia behavior is pinned by `src/attendance/attendance-read.service.sofia-int-spec.ts` (DT-06, `npm run test:tz-sofia`).
 
-## attendance reports: deactivated trainees are listed, and a TIME pass that hasn't started counts as active
-- Test: `src/attendance/attendance-read.service.int-spec.ts` > `ATR-20 includes deactivated trainees and counts a not-yet-started TIME pass as active`; `ATR-21 lastActiveSubscription is the newest sub of any status; deactivated trainees are listed`
-- Current behavior: both `reports/inactive-trainees` and `reports/without-active-subscription` load **all** trainee profiles, including deactivated ones. "Active subscription" means ACTIVE + (PUNCH with credits > 0, or TIME with `endsAt > now`); `startsAt` is not checked, so a TIME pass that starts next month makes the trainee "active" today (reported with the full `remainingDays` until its end). The same definition is used by the trainee `overview` (TRN-07).
-- Why it looks unintended: a deactivated trainee is someone the gym stopped tracking, so they shouldn't show up as "inactive" or "needs a subscription". A pass that hasn't started doesn't cover today's training (the resolver wouldn't use it, RES-02).
-- Impact / who would notice: staff using the follow-up reports; former members clutter the lists, and a trainee with a pre-bought pass is hidden from "without active subscription" even though their attendance today is UNPAID.
+## attendance reports: a TIME pass that hasn't started counts as active
+- Test: `src/attendance/attendance-read.service.int-spec.ts` > `ATR-20 leaves out deleted trainees and counts a not-yet-started TIME pass as active`
+- Current behavior: in both `reports/inactive-trainees` and `reports/without-active-subscription`, "Active subscription" means ACTIVE + (PUNCH with credits > 0, or TIME with `endsAt > now`); `startsAt` is not checked, so a TIME pass that starts next month makes the trainee "active" today (reported with the full `remainingDays` until its end). The same definition is used by the trainee `overview` (TRN-07).
+- Why it looks unintended: a pass that hasn't started doesn't cover today's training (the resolver wouldn't use it, RES-02).
+- Impact / who would notice: staff using the follow-up reports; a trainee with a pre-bought pass is hidden from "without active subscription" even though their attendance today is UNPAID.
 
 ## attendance reports: `lastActiveSubscription` is the newest subscription of any status
-- Test: `src/attendance/attendance-read.service.int-spec.ts` > `ATR-21 lastActiveSubscription is the newest sub of any status; deactivated trainees are listed`
+- Test: `src/attendance/attendance-read.service.int-spec.ts` > `ATR-21 lastActiveSubscription is the newest sub of any status; deleted trainees are left out`
 - Current behavior: for trainees without an active subscription, `lastActiveSubscription` is simply the subscription with the latest `startsAt`, whatever its status. A CANCELLED pass that was never used wins over an older EXHAUSTED one and is reported with its unused `remainingTrainings`.
 - Why it looks unintended: the field name says "last active", i.e. the last pass the trainee actually used.
 - Impact / who would notice: staff deciding what to sell next; minor today because nothing sets CANCELLED (see the cron entry), but it will matter once cancellation exists.
@@ -129,12 +117,6 @@ Ordered by impact (money and data integrity first).
 - Current behavior: `create` (and `update`) store any `accountId` that isn't used by another trainee, including a TRAINER account. The account's own `traineeProfileId` is not set, so that account's JWT keeps `traineeProfileId: null` and the TRAINEE can't reach their own data. An unknown `accountId` is only caught by the DB foreign key, which surfaces as a 500 instead of a 400/404.
 - Why it looks unintended: the link is meant to be two-way (provisioning in `AccountsService` sets both sides), and only TRAINEE accounts should own a trainee profile.
 - Impact / who would notice: staff linking an existing account from the trainee screen; the trainee then can't log in to their data, and a typo'd id gives a generic server error.
-
-## trainee profiles: a deactivated trainee's account can still log in
-- Test: `src/trainee-profiles/trainee-profiles.service.int-spec.ts` > `TRN-06 the deactivated trainee's linked account can still log in with its profile claim`; `test/e2e/trainee-profiles.e2e-spec.ts` > `TRN-06 after DELETE the linked account still logs in and reads its own data; no new attendance or subscriptions`
-- Current behavior: `DELETE /trainees/:id` only sets `isActive = false` on the profile. The linked account stays ACTIVE, `validateUser` succeeds and the JWT still carries `traineeProfileId`, so the trainee keeps access to their own subscriptions, attendance and insights.
-- Why it looks unintended: deactivating a member usually means revoking their app access too.
-- Impact / who would notice: former members keep app access until someone also disables the account (`PATCH /accounts/:id`).
 
 ## plans: a whitespace-only title is stored as an empty string
 - Test: `src/plans/plans.service.int-spec.ts` > `PLN-03 a whitespace-only title passes the DTO and is stored as an empty string`; `test/e2e/plans.e2e-spec.ts` > `PLN-03 a whitespace-only title passes the DTO and is stored as ""`
@@ -147,12 +129,6 @@ Ordered by impact (money and data integrity first).
 - Current behavior: same pattern as the trainee entry above. `POST/PATCH /trainers` store any `accountId` that no other trainer uses, including a TRAINEE account. The account's `trainerProfileId` is not set, so a TRAINER account linked this way can't log in (403 `NOT_LINKED_MESSAGE`: since self-registration, a non-admin account needs the account-side link to log in). An unknown id is only caught by the DB foreign key (500). Unlinking with `accountId: null` clears only the trainer side: the account keeps `trainerProfileId`, and its JWT still carries the claim (the provisioning consequence is the ACC-04 entry above).
 - Why it looks unintended: provisioning (`AccountsService.provisionForProfile`) sets both sides of the link, and only TRAINER accounts should own a trainer profile. The two sides can drift apart through this endpoint.
 - Impact / who would notice: admins linking or unlinking trainer accounts from the trainer screen. A linked trainer gets no trainer-scoped access (settlement lines, own sessions); an "unlinked" trainer keeps it.
-
-## trainer profiles: a deactivated trainer's account can still log in
-- Test: `src/trainer-profiles/trainer-profiles.service.int-spec.ts` > `TRP-03 the deactivated trainer's account can still log in with its TRAINER role and profile claim`
-- Current behavior: `DELETE /trainers/:id` only sets `isActive = false` on the profile. The linked account stays ACTIVE, `validateUser` succeeds and the JWT still has `role: TRAINER` and `trainerProfileId`. The trainer can no longer be used for new attendance (400), but keeps every TRAINER read/write permission that doesn't go through the profile check (trainee list, subscriptions, settlement headers, training times, …).
-- Why it looks unintended: same as the trainee entry. Deactivating staff usually means revoking their access, and a TRAINER role can create and delete subscriptions.
-- Impact / who would notice: the owner, when a trainer leaves. Access lasts until someone also disables the account (`DELETE /accounts/:id`).
 
 ## gym locations / gym subscriptions: `includeInactive=1` passes validation but is treated as false
 - Test: `src/gym-locations/gym-locations.service.int-spec.ts` > `GL-02 includeInactive '1' passes query validation but still hides inactive locations`; `src/gym-subscriptions/gym-subscriptions.service.int-spec.ts` > `GL-02 includeInactive '1' passes query validation but still hides inactive ones`; `test/e2e/gym-locations.e2e-spec.ts` > `GL-02 includeInactive=1 passes the DTO but is treated as false` (both resources)
@@ -173,10 +149,10 @@ Ordered by impact (money and data integrity first).
 - Impact / who would notice: low. Frontend code that compares or displays the PATCH response without normalizing (e.g. `startTime === '09:00'`) would get it wrong until the next reload.
 
 ## trainee/trainer profiles: PATCH requires `name`, so partial updates fail
-- Test: `test/e2e/trainee-profiles.e2e-spec.ts` > `TRN-04 PATCH { isActive: false } without name -> 400; the trainee stays active`; `test/e2e/trainer-profiles.e2e-spec.ts` > `TRP-02 PATCH { nickname } without name -> 400; nothing changes`
+- Test: `test/e2e/trainee-profiles.e2e-spec.ts` > `TRN-04 PATCH { isActive: false } without name -> 400`; `test/e2e/trainer-profiles.e2e-spec.ts` > `TRP-02 PATCH { nickname } without name -> 400; nothing changes`
 - Current behavior: `UpdateTraineeDto.name` and `UpdateTrainerDto.name` have no `@IsOptional()`, so every PATCH without `name` is rejected with 400 (`name must be longer than or equal to 2 characters`, `name must be a string`). Every other field on those DTOs is optional, and the services handle `name` being absent.
 - Why it looks unintended: a PATCH DTO whose other fields are all optional, next to services written for partial updates, reads like a copy of the create DTO where one decorator was missed.
-- Impact / who would notice: frontend or integration code that sends only the changed field (e.g. an "activate/deactivate" toggle) gets a 400. Not visible if the front always sends the whole form; not checked against the front repo.
+- Impact / who would notice: frontend or integration code that sends only the changed field gets a 400. Not visible if the front always sends the whole form; not checked against the front repo.
 
 ## plans: `?active=` values other than `true` are treated as `false`
 - Test: `test/e2e/plans.e2e-spec.ts` > `PLN-07 ?active=%s is treated as false (inactive only), not 400`
@@ -213,6 +189,14 @@ Ordered by impact (money and data integrity first).
 # Fixed
 
 Entries move here once the behavior is fixed. The tests named here now assert the corrected behavior.
+
+## profiles and accounts: "deactivated" people kept their access and stayed in the lists (fixed Dec 2026)
+Fixed together when the owner settled what the two mean: a trainee or trainer profile is only data (it exists or it is deleted, softly), and the account alone decides who can sign in.
+- **A deactivated trainee's or trainer's account could still log in (TRN-06, TRP-03).** Fix: `DELETE /api/trainees/:id` and `/api/trainers/:id` block the account of the profile (still connected; `accounts.blockedWithProfile`), and `POST /:id/restore` unblocks it, unless staff had deactivated it themselves. Tests: `src/accounts/deleted-profiles.int-spec.ts` > `ACC-32 …`; `test/e2e/trainee-profiles.e2e-spec.ts` > `TRN-06 …`.
+- **A JWT stayed valid after its account was disabled by status only (AUTH-09).** Fix: `JwtAuthGuard` answers 401 `ACCOUNT_DISABLED` for a deactivated account on every route and for every role. Tests: `test/e2e/auth.e2e-spec.ts` > the two `AUTH-09 …` tests.
+- **Deactivating an account disconnected it, and its email could never be used again (ACC-07).** Old: `DELETE /api/accounts/:id` took both links off, so undoing it meant connecting the account again, while a new account with that email was refused. Fix: it only blocks sign-in and the account stays connected, so activating it undoes it; an account that is really unwanted is disconnected and deleted for good (`/permanent`), which frees the email. Tests: `src/accounts/accounts.service.int-spec.ts` > `ACC-07 …`.
+- **The follow-up reports listed deactivated trainees (ATR-20, ATR-21).** Fix: deleted trainees are left out. Tests: `src/attendance/attendance-read.service.int-spec.ts` > `ATR-20 leaves out deleted trainees …`, `ATR-21 … deleted trainees are left out`.
+- Remaining impact: profiles that were inactive before count as deleted, and their accounts are blocked at the first start (BOOT-03). An ADMIN's account is never blocked by its profile.
 
 ## subscriptions: buying a TIME pass paid for ALL unpaid attendance, even outside its window (fixed Nov 2026)
 - Tests: `src/subscriptions/subscriptions.service.int-spec.ts` > `SUB-13 TIME pays only the unpaid attendance inside [startsAt, endsAt); the rest stays UNPAID`, `SUB-17 …`; `src/subscriptions/sale-coverage.spec.ts` > `SC-04`, `SC-05`

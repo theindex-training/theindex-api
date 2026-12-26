@@ -14,7 +14,7 @@ import {
 import { SubscriptionEntity } from './subscription.entity';
 
 /**
- * Who needs to renew: every active trainee with a subscription, split into
+ * Who needs to renew: every trainee with a subscription who still trains, split into
  * PUNCH and TIME and into exhausted / still active (see
  * `subscription-renewals.ts` for the rules and the order).
  */

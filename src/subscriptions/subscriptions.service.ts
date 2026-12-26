@@ -145,8 +145,7 @@ export class SubscriptionsService {
     const trainee = await manager.getRepository(TraineeProfileEntity).findOne({
       where: { id: traineeId, isActive: true },
     });
-    if (!trainee)
-      throw new BadRequestException('Trainee not found or inactive');
+    if (!trainee) throw new BadRequestException('Trainee not found or deleted');
 
     const plan = await manager.getRepository(PlanEntity).findOne({
       where: { id: dto.planId, isActive: true },

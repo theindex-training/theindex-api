@@ -58,10 +58,8 @@ export class CreateTraineeDto {
   @IsUUID()
   gymSubscriptionId?: string | null;
 
-  @ApiPropertyOptional({
-    example: true,
-    description: 'Whether the trainee profile is active',
-  })
+  /** Accepted for pages opened before profiles lost their status, and ignored. */
+  @ApiPropertyOptional({ deprecated: true, description: 'Ignored' })
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;

@@ -198,7 +198,7 @@ Test through `AttendanceService.create` (the real consumer) plus `resolveForAtte
 
 ### Renewals overview (`GET /subscription-renewals`)
 New feature, tested as built (not characterization). Rules in `subscription-renewals.ts`, unit-tested in `subscription-renewals.spec.ts`; queries in `subscription-renewals.service.int-spec.ts`.
-- [x] **SUB-50** [U][I][E] P1. Active trainees with at least one non-cancelled subscription, each in one tab: the type of their latest active subscription, else of their latest one. PUNCH exhausted by most unpaid trainings; PUNCH active by fewest remaining credits (summed over active subscriptions); TIME exhausted by most Sofia days since the latest end (not by status, since the cron runs at 02:00 UTC); TIME active by soonest latest end. Ties by name (Bulgarian collation). ADMIN and TRAINER only.
+- [x] **SUB-50** [U][I][E] P1. Active trainees with at least one non-cancelled subscription, except those with nothing active who haven't trained for 90 Sofia days (or ever), each in one tab: the type of their latest active subscription, else of their latest one. PUNCH exhausted by most unpaid trainings; PUNCH active by fewest remaining credits (summed over active subscriptions); TIME exhausted by most Sofia days since the latest end (not by status, since the cron runs at 02:00 UTC); TIME active by soonest latest end. Ties by name (Bulgarian collation). ADMIN and TRAINER only.
 
 ---
 
@@ -300,7 +300,7 @@ Code: `auth/*`, `accounts/dto/login.dto.ts`, every controller's `@Roles`.
   - Assert profile ids are `null` when absent.
   - Assert `exp − iat` = `JWT_EXPIRES_IN` (7d default).
 - [x] **AUTH-03** [E] P0. Wrong password and unknown email both → 401 `Invalid credentials` (same message).
-- [x] **AUTH-04** [E] P0. DISABLED account → 401 `Account is not active (DISABLED)`. ⚠ Suspect: status is checked **before** the password, so a wrong password on a disabled account reveals that it exists and is disabled.
+- [x] **AUTH-04** [E] P0. DISABLED account → 401 `{ error: 'ACCOUNT_DISABLED' }`. ⚠ Suspect: status is checked **before** the password, so a wrong password on a disabled account reveals that it exists and is disabled.
 - [x] **AUTH-05** [E] P2. Account with `passwordHash null` (direct insert) → 401 `Account has no password set`.
 - [x] **AUTH-06** [E] P1. Guards run before pipes:
   - Missing `email` or `password` → 401 (passport-local), not 400.
@@ -308,7 +308,7 @@ Code: `auth/*`, `accounts/dto/login.dto.ts`, every controller's `@Roles`.
   - ⚠ Suspect: valid credentials with a password shorter than 3 characters → 400 (LoginDto `MinLength(3)` runs after auth succeeds).
 - [x] **AUTH-07** [E] P2. Email lookup ignores case and surrounding spaces (self-registered emails are stored lowercased); an exact match wins when two emails differ only in case, and with no exact match and several case-insensitive ones nobody logs in. (Was exact and case-sensitive until self-registration.)
 - [x] **AUTH-08** [E] P0. `GET /auth/me` returns the JWT payload as-is (incl. `iat`, `exp`). No token, a bad signature, or an expired token (sign with a past `exp`) → 401.
-- [x] **AUTH-09** [E] P0. A token stops working (401 `ACCOUNT_CHANGED`) once its trainee/trainer account is deactivated, since the account loses its profile, or deleted (ACC-31). ⚠ Suspect: it stays valid when only its `status` changes.
+- [x] **AUTH-09** [E] P0. A token stops working at once when its account is deactivated (401 `ACCOUNT_DISABLED`, on every route incl. `@AllowDuringSetup()` ones and for every role, admins too), works again once the account is activated, and not when the account is deleted (401 `ACCOUNT_CHANGED`, ACC-31).
 - [x] **AUTH-10** [U] P0. `RolesGuard.canActivate` with a real `Reflector` and a fake `ExecutionContext`:
   - No metadata → true.
   - Handler roles override class roles (`getAllAndOverride`).
@@ -359,10 +359,9 @@ Code: `accounts/accounts.service.ts`, `accounts.controller.ts`.
   - `status` change works.
   - Empty body → unchanged.
   - Unknown id → 404.
-- [x] **ACC-07** [I] P0. `delete` is a soft disable:
-  - Assert status DISABLED, both profile ids null, and the profile's `accountId` null.
-  - Assert the account row and its email are kept, and the response is the sanitized, now-DISABLED account.
-  - ⚠ Suspect: the email can never be reused for a new account (ACC-04).
+- [x] **ACC-07** [I] P0. `deactivate` (`DELETE /accounts/:id`) only blocks sign-in:
+  - Status DISABLED; the account, its email and both sides of the connection stay; the right password → 401.
+  - Activating it (`PATCH { status: 'ACTIVE' }`) undoes it. Unknown id → 404.
 
 ### Passwords
 - [x] **ACC-08** [I] P0. Self change (`requester.id === target`):
@@ -403,6 +402,9 @@ Code: `accounts/accounts.service.ts`, `accounts.controller.ts`.
 - [x] **ACC-29** [I+E] P0. `POST /accounts/:id/unlink` (ADMIN): the account waits again (TRAINEE, no profile, listed as not connected, login 403); the photo and upcoming bookings since the connection are removed, results stay without their posts; an older photo stays.
 - [x] **ACC-30** [I] P1. Two accounts on each other's profiles are swapped with a disconnect, a relink and a link.
 - [x] **ACC-31** [E] P0. `JwtAuthGuard`: a trainee's or trainer's token whose role or profile is no longer the account's, or whose account is deleted (disconnected, then deleted for good) → 401 `{ error: 'ACCOUNT_CHANGED' }` on every guarded route (except `@AllowDuringSetup()` ones), so the previous profile's data closes at once.
+- [x] **ACC-32** [I] P0. Deleting a trainee or trainer blocks their account and keeps it connected; restoring them lets it sign in again, but not an account staff had deactivated themselves. Admins' accounts are never blocked. Repeating either changes nothing. While the profile is deleted the account can't be activated (409); connecting it to another profile makes it work again.
+- [x] **ACC-33** [I] P0. Deleting a trainee cancels their bookings of trainings that haven't started (today's later ones included), keeps past ones and everyone else's; restoring doesn't bring them back.
+- [x] **ACC-34** [I] P0. A trainer who leads an upcoming training (drafts and today's included) or is in a weekly template can't be deleted (409), each alone being enough; `GET /trainers/:id/assignments` lists both, today's trainings as not `editable`. Past trainings don't matter.
 
 ---
 
@@ -481,12 +483,12 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
   - `activeSubscription` = the most recent (`startsAt DESC`) currently active sub, else null. Active = PUNCH ACTIVE with credits > 0, or TIME ACTIVE with `endsAt > now`.
   - Shape: `{ planName, type, startDate, endDate, remainingTrainings (PUNCH else null), remainingDays = max(0, ceil((endsAt − now)/day)) (TIME else null) }`.
   - Items have no trainee `id`; characterize the exact keys.
-  - ⚠ Suspect: deactivated trainee profiles are included.
+  - Deleted trainees are left out.
   - ⚠ Suspect: a TIME sub that **hasn't started** counts as active.
 - [x] **ATR-21** [I] P1. `reports/without-active-subscription`:
   - Lists trainees with no currently active sub (same definition), same sort.
   - ⚠ Suspect: `lastActiveSubscription` is actually the latest sub by `startsAt` **regardless of status**.
-  - ⚠ Suspect: deactivated trainees are included.
+  - Deleted trainees are left out.
 - [x] **ATR-22** [E] P2. `skipDays` missing, negative or non-integer → 400; `'3'` is coerced.
 
 ---
@@ -526,13 +528,13 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
   - `accountId` already used by another trainee → 400 `This account is already linked to another trainee`.
   - Inactive/missing `gymSubscriptionId` → 400 `Gym subscription not found or inactive`.
   - ⚠ Suspect: `accountId` isn't checked to exist or to be a TRAINEE account (a TRAINER account id is accepted), and it isn't linked back on the account, so that account's JWT has `traineeProfileId: null`. Assert the account row stays unlinked. An unknown `accountId` is caught only by the DB foreign key (non-HTTP error → 500).
-- [x] **TRN-04** [E] P0. ⚠ Suspect: PATCH **requires `name`** (`UpdateTraineeDto.name` has no `@IsOptional`). Assert `PATCH { isActive: false }` → 400.
+- [x] **TRN-04** [E] P0. ⚠ Suspect: PATCH **requires `name`** (`UpdateTraineeDto.name` has no `@IsOptional`). Assert `PATCH { isActive: false }` → 400; with `name` it is 200 and the trainee isn't deleted.
 - [x] **TRN-05** [I] P1. Update:
   - `nickname`/`phone: null` clear the field.
   - `gymSubscriptionId: null` clears it; otherwise it must be active.
   - `accountId: null` unlinks (profile side only).
   - An `accountId` conflict → 400; re-sending your own `accountId` is OK.
-- [x] **TRN-06** [I] P1. (Done at [I], incl. login still working; "read its own data" needs [E].) DELETE = deactivate. Assert an inactive trainee can't get new attendance or subscriptions (400). ⚠ Suspect: the linked account can still log in and read its own data.
+- [x] **TRN-06** [I+E] P0. DELETE is a soft delete (ADMIN only): no new attendance or subscriptions (400), the open session and new logins end (401 `ACCOUNT_DISABLED`), and `POST /:id/restore` undoes it. Only these two change `isActive`: on create and update it is accepted and ignored (TRN-04, TRP-01). See ACC-32, ACC-33.
 - [x] **TRN-07** [I] P1. `overview`:
   - Returns `trainee`.
   - `subscriptions.active`: ACTIVE PUNCH with credits, or ACTIVE TIME with `endsAt > now`, ordered `startsAt ASC`.
@@ -579,8 +581,8 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
   - `accountId` uniqueness → 400 `This account is already linked to another trainer`; `accountId: null` unlinks.
   - ⚠ Suspect: there's no reverse link on the account (same as TRN-03). Also pinned: any account id is accepted (even a TRAINEE account), an unknown id fails on the FK (500), and unlinking leaves the account (and its JWT claim) pointing at the trainer (see ACC-04).
 - [x] **TRP-02** [E] P1. ⚠ Suspect: PATCH requires `name` (same as TRN-04).
-- [x] **TRP-03** [I] P1. DELETE = deactivate. Assert attendance with an inactive trainer → 400 and provisioning for an inactive trainer → 404. ⚠ The trainer's account can still log in (TRAINER role + `trainerProfileId` claim).
-- [x] **TRP-04** [E] P0. There is no class-level `@Roles`, so **any authenticated user, incl. TRAINEE**, can list and get trainers. POST/PATCH/DELETE are ADMIN only (TRAINER → 403).
+- [x] **TRP-03** [I] P1. DELETE is a soft delete. Assert attendance with a deleted trainer → 400 and provisioning for one → 404. See ACC-32, ACC-34.
+- [x] **TRP-04** [E] P0. There is no class-level `@Roles`, so **any authenticated user, incl. TRAINEE**, can list and get trainers. POST/PATCH/DELETE, `/restore` and `/assignments` are ADMIN only (TRAINER → 403).
 - [x] **TRP-05** [I] P2. List `active` filter; ordered `name ASC`; unknown id → 404 `Trainer not found`.
 
 ---
@@ -614,6 +616,7 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 
 - [x] **BOOT-01** [I] P1. With `SEED_ADMIN_EMAIL/PASSWORD` set and no such email: assert one ADMIN, ACTIVE account whose password verifies.
 - [x] **BOOT-02** [I] P1. Email already exists (any role/status): assert no change (password **not** reset, role not changed). Missing either env var → nothing created. Also pinned: empty env values skip the seed, and the email match is exact (a different-case account doesn't stop it).
+- [x] **BOOT-03** [I] P0. On start, the accounts of deleted profiles are blocked (profiles inactive before deletion existed); others aren't.
 - [x] **APP-01** [E] P2. `GET /api` → `'Hello TheIndex!'`; `GET /api/health` → `{ ok: true }`; both work without auth.
 
 ---
@@ -641,7 +644,7 @@ Code: `attendance/attendance-timezone.util.ts`, `attendance-time.util.ts` (+ exi
 - [x] **BM-04** [I] P1. Starter library: seeded once into an empty catalogue, on top of the starter exercises; an entry whose movements are missing is left out.
 - [x] **BM-05** [I+E] P0. Results: logged for the token's own profile (trainee or trainer; 403 without one); not in the future (gym-local today accepted); never scaled for a lift; note trimmed, empty = none. Only the owner reads/changes/deletes (403), an admin deletes any. A profile's deletion deletes its results. An edit without score fields keeps the stored score (a time cap removed since doesn't block a note-only edit).
 - [x] **BM-07** [I] P1. Concurrency (Codex review): a first result and a score-type change run in parallel never both succeed, and what is stored fits the benchmark's final score type (8 rounds; fails every time with the row locks removed); a delete racing a first result never leaves an orphan.
-- [x] **BM-06** [I+E] P0. Leaderboards: Rx and scaled apart, names (never nicknames), notes, `isMe`, inactive people kept. The overview gives the active ones of a kind by name, the top 5 of each list, the counts and the requester's own places. `mine` flags each personal best (Rx and scaled apart).
+- [x] **BM-06** [I+E] P0. Leaderboards: Rx and scaled apart, names (never nicknames), notes, `isMe`, deleted people left out until they are restored. The overview gives the active ones of a kind by name, the top 5 of each list, the counts and the requester's own places. `mine` flags each personal best (Rx and scaled apart).
 
 ## 18. Profile photos (new feature, tests written with it)
 - [x] **Module done** (pure: `media/profile-photo-processing.spec.ts`, `media/media-kind.spec.ts`; services: `profile-photos/profile-photos.service.int-spec.ts`; HTTP: `test/e2e/profile-photos.e2e-spec.ts` and the role matrix)
@@ -830,8 +833,10 @@ Legend: ✅ allowed by guard · 🔒 guard denies (403 `Forbidden resource`) · 
 | POST / PATCH / DELETE | `/plans`, `/plans/:id` | ✅ | ✅ | 🔒 |
 | GET | `/trainers`, `/trainers/:id` | ✅ | ✅ | ✅ (no class roles) |
 | POST / PATCH / DELETE | `/trainers`, `/trainers/:id` | ✅ | 🔒 | 🔒 |
+| POST / GET | `/trainers/:id/restore`, `/trainers/:id/assignments` | ✅ | 🔒 | 🔒 |
 | GET / POST | `/trainees` | ✅ | ✅ | 🔒 |
-| GET / PATCH / DELETE | `/trainees/:id` | ✅ | ✅ | 🔒 |
+| GET / PATCH | `/trainees/:id` | ✅ | ✅ | 🔒 |
+| DELETE / POST | `/trainees/:id`, `/trainees/:id/restore` | ✅ | 🔒 | 🔒 |
 | GET | `/trainees/:id/overview` | ✅ | ✅ | 🔒 |
 | GET | `/trainees/me/training-insights` | 🔒 | 🔒 | ✅ (needs `traineeProfileId`, else ✋) |
 | POST | `/trainees/:traineeId/subscriptions` | ✅ | ✅ | 🔒 |

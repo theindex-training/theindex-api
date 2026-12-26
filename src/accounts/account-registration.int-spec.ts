@@ -419,7 +419,7 @@ describe('Self-registration and connecting accounts (integration)', () => {
           acc.id,
           { profileType: 'trainee', profileId: inactive.id, name: 'X' },
           BadRequestException,
-          'Trainee profile is inactive',
+          'Trainee profile is deleted',
         ],
         [
           acc.id,

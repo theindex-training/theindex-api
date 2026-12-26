@@ -560,7 +560,7 @@ describe('BenchmarkResultsService (integration)', () => {
       expect(JSON.stringify(board)).not.toContain('JD');
     });
 
-    it('keeps inactive people on it, and is empty for a benchmark without results', async () => {
+    it('leaves out people whose profile is deleted until it is restored, and is empty for a benchmark without results', async () => {
       const fx = fixtures();
       const s = await setup(fx);
       await svc(fx).create(s.mia.as, {
@@ -571,12 +571,23 @@ describe('BenchmarkResultsService (integration)', () => {
       await fx.ds
         .getRepository(TraineeProfileEntity)
         .update(s.mia.profile.id, { isActive: false });
-
-      expect(
+      const names = async () =>
         (await svc(fx).leaderboard(ADMIN, s.deadliftMax.id)).rx.map(
           (e) => e.name,
-        ),
-      ).toEqual(['Mia']);
+        );
+      const overview = async () =>
+        (await svc(fx).overview(ADMIN, BenchmarkKind.LIFT)).find(
+          (b) => b.id === s.deadliftMax.id,
+        );
+
+      expect(await names()).toEqual([]);
+      expect(await overview()).toMatchObject({ rx: [], rxCount: 0 });
+
+      await fx.ds
+        .getRepository(TraineeProfileEntity)
+        .update(s.mia.profile.id, { isActive: true });
+      expect(await names()).toEqual(['Mia']);
+      expect(await overview()).toMatchObject({ rxCount: 1 });
       expect(await svc(fx).leaderboard(ADMIN, s.cindy.id)).toEqual({
         rx: [],
         scaled: [],

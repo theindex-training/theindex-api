@@ -68,7 +68,9 @@ describe('Accounts (e2e)', () => {
       .post('/api/auth/login')
       .send({ email: 'off@e2e.test', password: 'password-123' })
       .expect(401);
-    expect(messageOf(login.body)).toBe('Account is not active (DISABLED)');
+    expect(messageOf(login.body)).toBe(
+      'Your account is deactivated. Ask an admin to activate it.',
+    );
   });
 
   describe('ACC-13 GET /accounts/:id', () => {

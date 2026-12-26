@@ -39,7 +39,7 @@ type Ranked = RankedResult & { result: BenchmarkResultEntity };
  * Logged results and the leaderboards built from them. People log only their own (the profile
  * from their token); nobody validates them. The owner changes or deletes a result; an admin can
  * delete any. Leaderboards list each person once with their best result (`benchmark-ranking.ts`),
- * Rx and scaled apart, inactive people included.
+ * Rx and scaled apart; people whose profile is deleted aren't on them.
  */
 @Injectable()
 export class BenchmarkResultsService {
@@ -219,7 +219,7 @@ export class BenchmarkResultsService {
     });
   }
 
-  /** The results of the benchmarks, with their owners' names. */
+  /** The results of the benchmarks, with their owners' names; none of a deleted profile. */
   private resultsOf(benchmarkIds: string[]) {
     if (!benchmarkIds.length) return Promise.resolve([]);
     return this.repo
@@ -229,6 +229,7 @@ export class BenchmarkResultsService {
       .leftJoin('r.trainerProfile', 'tr')
       .addSelect(['tr.id', 'tr.name'])
       .where('r.benchmarkId IN (:...benchmarkIds)', { benchmarkIds })
+      .andWhere('COALESCE(tp.isActive, tr.isActive) = true')
       .getMany();
   }
 

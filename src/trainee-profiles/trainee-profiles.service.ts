@@ -6,8 +6,13 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import {
+  blockAccountsOfDeletedProfiles,
+  unblockAccountOfProfile,
+} from '../accounts/profile-block';
 import { ProfilePhotosService } from '../profile-photos/profile-photos.service';
-import { ILike, Repository } from 'typeorm';
+import { EntityManager, ILike, Repository } from 'typeorm';
+import { cancelUpcomingBookings } from '../schedules/upcoming';
 import { AttendanceEntity } from '../attendance/attendance.entity';
 import { PlanType } from '../common/enums/plan-type.enum';
 import { SubscriptionStatus } from '../common/enums/subscription-status.enum';
@@ -120,7 +125,7 @@ export class TraineeProfilesService {
       phone: dto.phone?.trim() ?? null,
       accountId: dto.accountId ?? null,
       gymSubscriptionId,
-      isActive: dto.isActive ?? true,
+      isActive: true,
       instagram: null,
       facebook: null,
       tiktok: null,
@@ -141,8 +146,6 @@ export class TraineeProfilesService {
     if (dto.phone !== undefined) {
       trainee.phone = dto.phone === null ? null : dto.phone.trim();
     }
-
-    if (dto.isActive !== undefined) trainee.isActive = dto.isActive;
 
     Object.assign(trainee, socialLinksPatch(dto));
 
@@ -198,13 +201,45 @@ export class TraineeProfilesService {
     }
   }
 
-  async deactivate(id: string) {
-    const trainee = await this.getById(id);
-    trainee.isActive = false;
-    return this.traineeRepo.save(trainee);
+  /**
+   * Deletes the trainee: hidden wherever people are listed or picked, with their attendance,
+   * subscriptions, results and badges kept. Their upcoming bookings are cancelled and their
+   * account can't sign in (`profile-block.ts`). `restore` undoes it, except for the bookings.
+   */
+  async remove(id: string) {
+    return this.traineeRepo.manager.transaction(async (m) => {
+      const trainee = await this.lock(m, id);
+      if (!trainee.isActive) return trainee;
+      await cancelUpcomingBookings(m, id);
+      trainee.isActive = false;
+      const saved = await m.save(trainee);
+      await blockAccountsOfDeletedProfiles(m, id);
+      return saved;
+    });
   }
 
-  /** Deletes the profile for good, and its profile photo's files with it. */
+  /** Brings a deleted trainee back; their account can sign in again if deleting blocked it. */
+  async restore(id: string) {
+    return this.traineeRepo.manager.transaction(async (m) => {
+      const trainee = await this.lock(m, id);
+      if (trainee.isActive) return trainee;
+      trainee.isActive = true;
+      const saved = await m.save(trainee);
+      await unblockAccountOfProfile(m, id);
+      return saved;
+    });
+  }
+
+  private async lock(m: EntityManager, id: string) {
+    const trainee = await m.findOne(TraineeProfileEntity, {
+      where: { id },
+      lock: { mode: 'pessimistic_write' },
+    });
+    if (!trainee) throw new NotFoundException('Trainee not found');
+    return trainee;
+  }
+
+  /** Deletes the profile for good (no route does), and its profile photo's files with it. */
   async hardDelete(id: string) {
     const trainee = await this.getById(id);
     await this.photos.deleteWithProfile({ traineeProfileId: trainee.id }, (m) =>

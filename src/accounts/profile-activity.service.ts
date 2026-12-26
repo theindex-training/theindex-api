@@ -14,8 +14,8 @@ import {
   PhotoOwner,
   ProfilePhotosService,
 } from '../profile-photos/profile-photos.service';
-import { slotStartsAt } from '../schedules/booking-rules';
 import { ScheduleBookingEntity } from '../schedules/schedule.entity';
+import { isUpcomingBooking } from '../schedules/upcoming';
 import type { ProfileType } from './account-view';
 
 export type ProfileRef = { type: ProfileType; id: string };
@@ -64,7 +64,8 @@ export class ProfileActivityService {
     return {
       results: (await this.results(m, profile, period)).length,
       upcomingBookings: trainee
-        ? (await this.bookings(m, profile.id, period)).filter(isUpcoming).length
+        ? (await this.bookings(m, profile.id, period)).filter(isUpcomingBooking)
+            .length
         : 0,
       photo: !!(await this.photos.changedSince(m, photoOwner(profile), period)),
       claimedBadges: trainee
@@ -227,7 +228,7 @@ export class ProfileActivityService {
     period: LinkPeriod,
   ) {
     const upcoming = (await this.bookings(m, traineeId, period)).filter(
-      isUpcoming,
+      isUpcomingBooking,
     );
     if (upcoming.length) {
       await m.delete(ScheduleBookingEntity, {
@@ -235,13 +236,6 @@ export class ProfileActivityService {
       });
     }
   }
-}
-
-function isUpcoming(booking: ScheduleBookingEntity): boolean {
-  const slot = booking.slot!;
-  return (
-    slotStartsAt(slot.date, slot.trainingTime!.startTime).getTime() > Date.now()
-  );
 }
 
 function resultOwner(profile: ProfileRef) {

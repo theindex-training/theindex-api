@@ -320,7 +320,7 @@ describe('Correcting a wrong connection (integration)', () => {
       });
     });
 
-    it('an account created from a profile keeps it too, and deactivating it forgets it', async () => {
+    it('an account created from a profile keeps it too, and deactivating it keeps that', async () => {
       const fx = fixtures();
       const { profile, details } = await georgi(fx);
       const accounts = fx.moduleRef.get(AccountsService);
@@ -340,10 +340,10 @@ describe('Correcting a wrong connection (integration)', () => {
         before: details,
       });
 
-      await accounts.delete(account.id);
-      expect(await accountRow(fx, account.id)).toMatchObject({
-        linkedAt: null,
-        profileBeforeLink: null,
+      await accounts.deactivate(account.id);
+      expect(await admin(fx).correction(account.id)).toMatchObject({
+        linkedAt: new Date(LINKED),
+        before: details,
       });
     });
 
@@ -667,7 +667,7 @@ describe('Correcting a wrong connection (integration)', () => {
         [
           admin(fx).relink(account.id, { ...sent, profileId: inactive.id }),
           BadRequestException,
-          'Trainee profile is inactive',
+          'Trainee profile is deleted',
         ],
         [
           admin(fx).relink(account.id, {

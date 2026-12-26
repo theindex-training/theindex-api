@@ -252,7 +252,9 @@ describe('AuthService.loginWithGoogle (integration)', () => {
     );
 
     expect(err).toBeInstanceOf(UnauthorizedException);
-    expect(err.message).toBe('Account is not active (DISABLED)');
+    expect(err.message).toBe(
+      'Your account is deactivated. Ask an admin to activate it.',
+    );
   });
 
   it('refuses a token Google did not sign before looking at any account', async () => {

@@ -5,7 +5,7 @@ type TraineeBody = { id: string; name: string; isActive: boolean };
 
 /**
  * Trainee profiles over HTTP: the broken search (TRN-01), PATCH requiring
- * `name` (TRN-04), what a deactivated trainee can still do (TRN-06) and
+ * `name` (TRN-04), deleting and restoring (TRN-06) and
  * access (TRN-09, TRN-10). Service rules are covered in
  * `src/trainee-profiles/trainee-profiles.service.int-spec.ts`.
  */
@@ -51,7 +51,7 @@ describe('Trainee profiles (e2e)', () => {
 
   describe('TRN-04 PATCH requires name', () => {
     // CHARACTERIZATION: possibly unintended
-    it('TRN-04 PATCH { isActive: false } without name -> 400; the trainee stays active', async () => {
+    it('TRN-04 PATCH { isActive: false } without name -> 400', async () => {
       const c = ctx();
       const trainee = await c.trainee('Ivan');
 
@@ -71,7 +71,7 @@ describe('Trainee profiles (e2e)', () => {
       ).toBe(true);
     });
 
-    it('TRN-04 control: the same PATCH with name -> 200 and applied', async () => {
+    it('TRN-04 control: the same PATCH with name -> 200, but only DELETE deletes a trainee', async () => {
       const c = ctx();
       const trainee = await c.trainee('Ivan');
 
@@ -79,25 +79,39 @@ describe('Trainee profiles (e2e)', () => {
         .http()
         .patch(`/api/trainees/${trainee.id}`)
         .set('Authorization', `Bearer ${await c.loginAsAdmin()}`)
-        .send({ name: 'Ivan', isActive: false })
+        .send({ name: 'Ivan P', isActive: false })
         .expect(200);
 
       expect(
-        (await traineeRepo().findOneByOrFail({ id: trainee.id })).isActive,
-      ).toBe(false);
+        await traineeRepo().findOneByOrFail({ id: trainee.id }),
+      ).toMatchObject({ name: 'Ivan P', isActive: true });
     });
   });
 
-  describe('TRN-06 deactivated trainee', () => {
-    // CHARACTERIZATION: possibly unintended
-    it('TRN-06 after DELETE the linked account still logs in and reads its own data; no new attendance or subscriptions', async () => {
+  describe('TRN-06 deleted trainee', () => {
+    it('TRN-06 DELETE signs the trainee out and blocks attendance and sales; restore lets them in again', async () => {
       const c = ctx();
       const admin = await c.loginAsAdmin();
       const trainee = await c.trainee('Ivan');
       const trainer = await c.trainer();
       const location = await c.location();
       const plan = await c.punchPlan(5, 1000);
-      await c.provisionAndLogin('trainee', trainee.id, 'ivan@e2e.test');
+      const token = await c.provisionAndLogin(
+        'trainee',
+        trainee.id,
+        'ivan@e2e.test',
+      );
+      const own = () =>
+        c
+          .http()
+          .get('/api/trainees/me/training-insights')
+          .set('Authorization', `Bearer ${token}`);
+      const signIn = () =>
+        c
+          .http()
+          .post('/api/auth/login')
+          .send({ email: 'ivan@e2e.test', password: 'password-123' });
+      await own().expect(200);
 
       const deleted = await c
         .http()
@@ -106,21 +120,20 @@ describe('Trainee profiles (e2e)', () => {
         .expect(200);
       expect(deleted.body).toMatchObject({ id: trainee.id, isActive: false });
 
-      // A fresh login after deactivation still works...
-      const token = await c.loginAs('ivan@e2e.test', 'password-123');
-      for (const path of [
-        `/api/attendance/trainees/${trainee.id}`,
-        `/api/trainees/${trainee.id}/subscriptions`,
-        '/api/trainees/me/training-insights',
-      ]) {
-        await c
-          .http()
-          .get(path)
-          .set('Authorization', `Bearer ${token}`)
-          .expect(200);
-      }
+      // The open session ends at once, on the setup routes too, and so do new logins.
+      expect((await own().expect(401)).body).toMatchObject({
+        error: 'ACCOUNT_DISABLED',
+      });
+      await c
+        .http()
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(401);
+      expect((await signIn().expect(401)).body).toMatchObject({
+        error: 'ACCOUNT_DISABLED',
+      });
 
-      // ...but staff can't add attendance or sell a subscription to them.
+      // Staff can't add attendance or sell a subscription to them.
       const att = await c
         .http()
         .post('/api/attendance')
@@ -138,10 +151,19 @@ describe('Trainee profiles (e2e)', () => {
         .set('Authorization', `Bearer ${admin}`)
         .send({ planId: plan.id })
         .expect(400);
-      expect(messageOf(att.body)).toBe('Trainee not found or inactive');
-      expect(messageOf(sub.body)).toBe('Trainee not found or inactive');
+      expect(messageOf(att.body)).toBe('Trainee not found or deleted');
+      expect(messageOf(sub.body)).toBe('Trainee not found or deleted');
       expect(await c.attendanceRows()).toHaveLength(0);
       expect(await c.subscriptionRows()).toHaveLength(0);
+
+      const restored = await c
+        .http()
+        .post(`/api/trainees/${trainee.id}/restore`)
+        .set('Authorization', `Bearer ${admin}`)
+        .expect(200);
+      expect(restored.body).toMatchObject({ id: trainee.id, isActive: true });
+      await signIn().expect(201);
+      await own().expect(200);
     });
   });
 
@@ -245,7 +267,7 @@ describe('Trainee profiles (e2e)', () => {
       ]);
     });
 
-    it('TRN-10 TRAINER has full CRUD (create, list, get, patch, overview, delete)', async () => {
+    it('TRN-10 TRAINER can create, list, get, patch and read the overview, but not delete or restore', async () => {
       const c = ctx();
       const token = await c.provisionAndLogin(
         'trainer',
@@ -277,11 +299,12 @@ describe('Trainee profiles (e2e)', () => {
         .set(auth)
         .expect(200);
       expect(overview.body).toMatchObject({ trainee: { id, name: 'Maria P' } });
-      await c.http().delete(`/api/trainees/${id}`).set(auth).expect(200);
+      await c.http().delete(`/api/trainees/${id}`).set(auth).expect(403);
+      await c.http().post(`/api/trainees/${id}/restore`).set(auth).expect(403);
 
       expect(await traineeRepo().findOneByOrFail({ id })).toMatchObject({
         name: 'Maria P',
-        isActive: false,
+        isActive: true,
       });
     });
   });

@@ -161,6 +161,54 @@ describe('BootstrapService (integration)', () => {
     });
   });
 
+  it('BOOT-03 blocks the accounts of deleted profiles on start, and nobody else', async () => {
+    const fx = fixtures();
+    const gone = await fx.trainee('Gone', { isActive: false });
+    const goneCoach = await fx.trainer('Gone coach', { isActive: false });
+    const here = await fx.trainee('Here');
+    const blocked = [
+      await insertAccount(fx, {
+        email: 'gone@example.com',
+        role: AccountRole.TRAINEE,
+        traineeProfileId: gone.id,
+      }),
+      await insertAccount(fx, {
+        email: 'coach@example.com',
+        role: AccountRole.TRAINER,
+        trainerProfileId: goneCoach.id,
+      }),
+    ];
+    const free = [
+      await insertAccount(fx, {
+        email: 'here@example.com',
+        role: AccountRole.TRAINEE,
+        traineeProfileId: here.id,
+      }),
+      // Not connected to anyone yet.
+      await insertAccount(fx, {
+        email: 'waiting@example.com',
+        role: AccountRole.TRAINEE,
+      }),
+    ];
+    setSeedEnv(undefined, undefined);
+
+    await svc(fx).onModuleInit();
+    await svc(fx).onModuleInit();
+
+    for (const { id } of blocked) {
+      expect(await accountRepo(fx).findOneByOrFail({ id })).toMatchObject({
+        status: AccountStatus.DISABLED,
+        blockedWithProfile: true,
+      });
+    }
+    for (const { id } of free) {
+      expect(await accountRepo(fx).findOneByOrFail({ id })).toMatchObject({
+        status: AccountStatus.ACTIVE,
+        blockedWithProfile: false,
+      });
+    }
+  });
+
   it.each([
     ['email missing', undefined, SEED_PASSWORD],
     ['password missing', SEED_EMAIL, undefined],

@@ -630,7 +630,7 @@ describe('BookingsService (integration)', () => {
 
     const error = await rejectionOf(bookings(fx).book(gone.id, w.saturday.id));
 
-    expect(error.message).toBe('An inactive trainee cannot book trainings');
+    expect(error.message).toBe('A deleted trainee cannot book trainings');
   });
 
   describe('at the same time', () => {

@@ -79,7 +79,7 @@ describe('Attendance (e2e)', () => {
         .expect(400);
 
       // Service-level error, not a DTO array: the 200 ids passed validation.
-      expect(messageOf(res.body)).toBe('Some trainees are missing or inactive');
+      expect(messageOf(res.body)).toBe('Some trainees are missing or deleted');
       expect(
         (res.body as { invalidTraineeIds: string[] }).invalidTraineeIds,
       ).toHaveLength(199);
@@ -145,7 +145,7 @@ describe('Attendance (e2e)', () => {
         .expect(400);
 
       // Reaches the service (unknown trainee), unlike the batch v4 check.
-      expect(messageOf(res.body)).toBe('Trainee not found or inactive');
+      expect(messageOf(res.body)).toBe('Trainee not found or deleted');
     });
 
     it('ATT-13 control: a valid batch -> 201 with one PAID/UNPAID result per unique trainee', async () => {

@@ -68,6 +68,10 @@ function stats(
   );
 }
 
+/** Everyone trained the day before NOW, so nobody counts as someone who stopped. */
+const trainedYesterday = (...people: RenewalTrainee[]) =>
+  stats(people.map((t) => [t, 0, '2026-11-08T16:00:00Z']));
+
 const names = (rows: { name: string }[]) => rows.map((r) => r.name);
 
 describe('buildSubscriptionRenewals', () => {
@@ -91,6 +95,7 @@ describe('buildSubscriptionRenewals', () => {
           [ana, 2, '2026-11-08T16:00:00Z'],
           [bob, 5, '2026-11-07T16:00:00Z'],
           [cvet, 2, '2026-11-06T16:00:00Z'],
+          [dora, 0, '2026-11-05T16:00:00Z'],
         ]),
         NOW,
       );
@@ -109,11 +114,6 @@ describe('buildSubscriptionRenewals', () => {
         remainingCredits: null,
         unpaidTrainings: 5,
         lastTrainedAt: new Date('2026-11-07T16:00:00Z'),
-      });
-      // No attendance at all: 0 unpaid, no last training.
-      expect(result.punch.exhausted[3]).toMatchObject({
-        unpaidTrainings: 0,
-        lastTrainedAt: null,
       });
       expect(result.punch.active).toEqual([]);
       expect(result.time).toEqual({ exhausted: [], active: [] });
@@ -163,7 +163,7 @@ describe('buildSubscriptionRenewals', () => {
       const result = buildSubscriptionRenewals(
         [ana],
         [punch(ana, 0, '2026-10-01T10:00:00Z', { status: ACTIVE })],
-        new Map(),
+        trainedYesterday(ana),
         NOW,
       );
 
@@ -273,6 +273,8 @@ describe('buildSubscriptionRenewals', () => {
         subs,
         stats([
           [ana, 1, '2026-11-02T16:00:00Z'],
+          [bob, 0, '2026-08-30T16:00:00Z'],
+          [cvet, 0, '2026-11-08T16:00:00Z'],
           [dora, 4, '2026-11-08T16:00:00Z'],
         ]),
         NOW,
@@ -299,6 +301,51 @@ describe('buildSubscriptionRenewals', () => {
     });
   });
 
+  describe('people who stopped coming', () => {
+    // 90 Sofia calendar days before 9 Nov is 11 Aug.
+    it.each([
+      ['on the 90th day back', '2026-08-10T21:00:00Z', ['Ana']],
+      ['the day before that', '2026-08-10T20:59:59Z', []],
+      ['never', null, []],
+    ])(
+      'nothing active and the last training %s',
+      (_label, lastTrainedAt, expected) => {
+        const ana = trainee('Ana');
+        const trained = stats([[ana, 3, lastTrainedAt]]);
+        const used = buildSubscriptionRenewals(
+          [ana],
+          [punch(ana, 0, '2026-05-01T10:00:00Z')],
+          trained,
+          NOW,
+        );
+        const ended = buildSubscriptionRenewals(
+          [ana],
+          [time(ana, '2026-05-01T10:00:00Z', '2026-06-01T10:00:00Z')],
+          trained,
+          NOW,
+        );
+        expect(names(used.punch.exhausted)).toEqual(expected);
+        expect(names(ended.time.exhausted)).toEqual(expected);
+      },
+    );
+
+    it('stay listed while a subscription is active, trained or not', () => {
+      const ana = trainee('Ana');
+      const bob = trainee('Bob');
+      const result = buildSubscriptionRenewals(
+        [ana, bob],
+        [
+          punch(ana, 4, '2026-05-01T10:00:00Z'),
+          time(bob, '2026-05-01T10:00:00Z', '2027-05-01T10:00:00Z'),
+        ],
+        stats([[ana, 0, '2026-05-02T10:00:00Z']]),
+        NOW,
+      );
+      expect(names(result.punch.active)).toEqual(['Ana']);
+      expect(names(result.time.active)).toEqual(['Bob']);
+    });
+  });
+
   describe('which trainees and which tab', () => {
     it('puts each trainee in the tab of their latest subscription when none is active', () => {
       const ana = trainee('Ana');
@@ -313,7 +360,7 @@ describe('buildSubscriptionRenewals', () => {
       const result = buildSubscriptionRenewals(
         [ana, bob],
         subs,
-        new Map(),
+        trainedYesterday(ana, bob),
         NOW,
       );
 
@@ -364,7 +411,10 @@ describe('buildSubscriptionRenewals', () => {
       const result = buildSubscriptionRenewals(
         [ana, bob, trainee('Cvet')],
         subs,
-        stats([[ana, 3, '2026-11-08T16:00:00Z']]),
+        stats([
+          [ana, 3, '2026-11-08T16:00:00Z'],
+          [bob, 0, '2026-11-08T16:00:00Z'],
+        ]),
         NOW,
       );
 

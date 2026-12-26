@@ -449,10 +449,11 @@ describe('Subscriptions (e2e)', () => {
       .set('Authorization', `Bearer ${admin}`)
       .send({ planId: plan.id })
       .expect(201);
-    for (const trainedAt of [
-      '2025-12-01T10:00:00.000Z',
-      '2025-12-02T10:00:00.000Z',
-    ]) {
+    // Recent, or the trainee would count as someone who stopped coming.
+    const daysAgo = (days: number) =>
+      new Date(Date.now() - days * 24 * 3600_000).toISOString();
+    const lastTrainedAt = daysAgo(2);
+    for (const trainedAt of [daysAgo(3), lastTrainedAt]) {
       await c
         .http()
         .post('/api/attendance')
@@ -488,7 +489,7 @@ describe('Subscriptions (e2e)', () => {
             daysLeft: null,
             daysSinceEnd: null,
             unpaidTrainings: 1,
-            lastTrainedAt: '2025-12-02T10:00:00.000Z',
+            lastTrainedAt,
           },
         ],
         active: [],
